@@ -53,6 +53,27 @@ def test_scheduled_mixed_only_alert_has_legs_without_counting_them_as_sites(
     assert not handler.should_notify_availability_change(result, state)[0]
 
 
+def test_first_single_site_triggers_alert_after_mixed_only_availability(search, monkeypatch):
+    mixed_only = handler.process_search(search)
+    _, _, previous_state = handler.should_notify_availability_change(mixed_only, None)
+    assert previous_state["has_mixed_site_plans"]
+    assert previous_state["site_count"] == 0
+
+    park_info = {
+        "1": ["2026-07-02T00:00:00Z", "2026-07-03T00:00:00Z"],
+        "2": ["2026-07-04T00:00:00Z"],
+    }
+    monkeypatch.setattr(camping, "get_park_information", Mock(return_value=park_info))
+    result = handler.process_search(search)
+    should_notify, reason, state = handler.should_notify_availability_change(
+        result, previous_state
+    )
+    assert should_notify
+    assert reason == "new_single_site_availability"
+    assert state["site_count"] == 1
+    assert state["has_mixed_site_plans"]
+
+
 def test_manual_check_sends_mixed_plan_details(search, monkeypatch):
     monkeypatch.setattr(handler, "load_user_config", Mock(return_value={"searches": [search]}))
     notify = Mock()

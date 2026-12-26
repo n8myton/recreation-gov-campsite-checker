@@ -218,6 +218,8 @@ def should_notify_availability_change(result, last_state):
     if current_has_sites and previous_has_sites:
         if has_mixed_plans and not last_state.get('has_mixed_site_plans', False):
             return True, "new_mixed_site_plans", current_state
+        if current_count > 0 and previous_count == 0:
+            return True, "new_single_site_availability", current_state
         # Notify if availability doubled or increased by at least 3 sites
         if (current_count >= previous_count * 2 and current_count > previous_count + 2) or \
            (current_count >= previous_count + 5):
