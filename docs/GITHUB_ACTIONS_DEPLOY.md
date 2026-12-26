@@ -27,11 +27,27 @@ Do this **before merging** the workflow; merging triggers the first deploy.
 5. Copy `RoleArn` and `Region` from the stack's **Outputs** tab.
 6. Find your numeric Telegram user ID. Message [@userinfobot](https://t.me/userinfobot), a third-party bot that replies with it. To avoid third parties, instead open CloudWatch → **Log groups** → `/aws/lambda/campbot-telegram-bot` and find `Received message from user <ID>:` next to a message you sent.
 7. Lambda → `campbot-telegram-bot` → **Configuration** → **Environment variables** → **Edit** → add `ALLOWED_TELEGRAM_USER_IDS` with that ID (comma-separated for several people). Keep the existing variables. Once the [allow-list change](https://github.com/n8myton/recreation-gov-campsite-checker/pull/6) is deployed, the bot silently ignores everyone, you included, if this is missing or wrong. Deploys don't change it.
+8. API Gateway → the API behind your webhook → add `GET` (or `ANY`) on the same route that already receives the webhook `POST`, with a Lambda proxy integration to `campbot-telegram-bot`. The [Mini App](https://github.com/n8myton/recreation-gov-campsite-checker/pull/8) loads its page with `GET`.
+   - REST API: **Resources** → select the webhook resource → **Create method**, then **Deploy API** to the same stage.
+   - HTTP API: **Routes** → **Create**, then attach the same Lambda integration (deploy the stage if auto-deploy is off).
+
+   If the route is not the root of the stage (for example `/telegram-webhook`), also add the environment variable `MINI_APP_URL` to `campbot-telegram-bot` with the route's full `https://` URL.
+9. Set up the webhook secret, required by the [webhook verification change](https://github.com/n8myton/recreation-gov-campsite-checker/pull/9). Once that is deployed, the bot rejects every request without it.
+   - Generate one with `openssl rand -hex 32`.
+   - Add it to `campbot-telegram-bot` as the environment variable `TELEGRAM_WEBHOOK_SECRET`, keeping the others.
+   - Register the same value with Telegram, using your bot token and current webhook URL:
+
+     ```bash
+     curl -X POST "https://api.telegram.org/botYOUR_BOT_TOKEN/setWebhook" \
+       -H "Content-Type: application/json" \
+       -d '{"url": "YOUR_WEBHOOK_URL", "secret_token": "YOUR_WEBHOOK_SECRET"}'
+     ```
+
 
 ### In GitHub
 
-8. **Settings → Actions → General**: make sure Actions are enabled (forks have them off by default).
-9. **Settings → Secrets and variables → Actions → Variables** → add repository variables (none are secrets):
+10. **Settings → Actions → General**: make sure Actions are enabled (forks have them off by default).
+11. **Settings → Secrets and variables → Actions → Variables** → add repository variables (none are secrets):
 
    | Name | Value |
    |------|-------|
@@ -39,9 +55,9 @@ Do this **before merging** the workflow; merging triggers the first deploy.
    | `AWS_REGION` | `Region` from step 5 |
    | `LAMBDA_PYTHON_VERSION` | version from step 2; only needed if it isn't `3.12` |
 
-10. Make sure `master` contains what you want running: each deploy replaces the code in AWS, including any change you deployed from your desktop but never pushed.
-11. Merge, then open the run under **Actions** and read the **Verify deployment** step.
-12. Send your bot `/list` to exercise `campbot-telegram-bot`. No reply can mean `ALLOWED_TELEGRAM_USER_IDS` is wrong.
+12. Make sure `master` contains what you want running: each deploy replaces the code in AWS, including any change you deployed from your desktop but never pushed.
+13. Merge, then open the run under **Actions** and read the **Verify deployment** step.
+14. Send your bot `/list` to exercise `campbot-telegram-bot`. No reply can mean `ALLOWED_TELEGRAM_USER_IDS` or the webhook secret is wrong.
 
 ## What the run checks
 
