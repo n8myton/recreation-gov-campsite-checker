@@ -8,7 +8,7 @@ import os
 import pkgutil
 import re
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
 
@@ -165,7 +165,7 @@ def new_search(data, name):
         start, end = map(date.fromisoformat, dates)
     except ValueError as error:
         raise ValueError("Enter valid check-in and check-out dates.") from error
-    if start < date.today():
+    if start < datetime.now(timezone.utc).date() - timedelta(days=1):
         raise ValueError("Check-in cannot be in the past.")
     days = (end - start).days
     if days <= 0:

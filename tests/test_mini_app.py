@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import io
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -56,7 +56,7 @@ def app():
 
 @pytest.fixture
 def valid_search():
-    start = date.today() + timedelta(days=1)
+    start = datetime.now(timezone.utc).date() + timedelta(days=1)
     return {
         "name": "Upper Pines", "park_id": "232447", "start_date": start.isoformat(),
         "end_date": (start + timedelta(days=3)).isoformat(),
@@ -228,6 +228,23 @@ def test_weekend_search_rejects_more_than_two_nights(app, valid_search):
         "error": "Weekends-only searches support at most 2 consecutive nights.",
     }
     save.assert_not_called()
+
+
+def test_check_in_allows_one_day_timezone_buffer(app, valid_search, monkeypatch):
+    request, *_ = app
+    now = datetime(2027, 1, 2, 0, 30, tzinfo=timezone.utc)
+    frozen_datetime = Mock(wraps=datetime)
+    frozen_datetime.now.side_effect = lambda tz=None: now.astimezone(tz)
+    monkeypatch.setattr(mini_app, "datetime", frozen_datetime)
+    yesterday = (now.date() - timedelta(days=1)).isoformat()
+    two_days_ago = (now.date() - timedelta(days=2)).isoformat()
+    dates = {**valid_search, "end_date": now.date().isoformat()}
+    accepted = request("POST", "searches", {**dates, "start_date": yesterday})
+    assert accepted["statusCode"] == 201
+    frozen_datetime.now.assert_any_call(timezone.utc)
+    rejected = request("POST", "searches", {**dates, "start_date": two_days_ago})
+    assert rejected["statusCode"] == 400
+    assert json.loads(rejected["body"]) == {"error": "Check-in cannot be in the past."}
 
 
 @pytest.mark.parametrize(("key", "value"), [
