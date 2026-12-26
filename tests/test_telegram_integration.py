@@ -1,26 +1,21 @@
 #!/usr/bin/env python3
 """
 Local Telegram Bot Integration Testing
-Tests real Telegram API calls with mocked AWS services
+Tests webhook handling with mocked Telegram and AWS services
 """
 
 import json
 import os
 import tempfile
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import Mock, patch
 
-# Load environment variables
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    print("⚠️  dotenv not available, make sure TELEGRAM_BOT_TOKEN is set in environment")
+from telegram_handler import lambda_handler
 
 class LocalFileStorage:
     """Mock S3 with local file storage for testing"""
-    def __init__(self):
-        self.base_dir = tempfile.mkdtemp(prefix="campsite_bot_test_")
+    def __init__(self, base_dir=None):
+        self.base_dir = base_dir if base_dir is not None else tempfile.mkdtemp(prefix="campsite_bot_test_")
         print(f"📁 Using local storage: {self.base_dir}")
         
     def get_user_config_path(self, user_id):
@@ -129,87 +124,35 @@ def simulate_telegram_webhook(command, user_id="123456789", chat_id="123456789")
         })
     }
 
+@patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "CONFIG_BUCKET": "test-bucket"})
 def test_telegram_integration():
-    """Test with real Telegram API"""
-    print("🤖 TELEGRAM BOT - REAL API INTEGRATION TEST")
-    print("=" * 60)
-    
-    # Check if token is available
-    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-    if not bot_token:
-        print("❌ TELEGRAM_BOT_TOKEN not found in environment!")
-        print("   Make sure your .env file contains TELEGRAM_BOT_TOKEN=your_token_here")
-        return
-    
-    print(f"✅ Bot token found: ...{bot_token[-10:]}")
-    
-    # Set up local storage
-    storage = LocalFileStorage()
-    mock_s3 = create_mock_s3_client(storage)
-    
-    # Test user
-    test_user_id = "123456789"
-    test_chat_id = "123456789"
-    
-    print(f"\n📱 Testing with user ID: {test_user_id}")
-    print("=" * 60)
-    
-    # Import the handler
-    from telegram_bot_handler import lambda_handler
-    
-    # Patch boto3 to use our mock
-    with patch('boto3.client', return_value=mock_s3):
-        
-        print("\n1. Testing /start command:")
-        print("-" * 30)
-        event = simulate_telegram_webhook("/start", test_user_id, test_chat_id)
-        os.environ['CONFIG_BUCKET'] = 'test-bucket'
-        
-        try:
-            response = lambda_handler(event, None)
-            print(f"   Status: {response['statusCode']}")
-            if response['statusCode'] == 200:
-                print("   ✅ /start command sent successfully!")
-            else:
-                print(f"   ❌ Error: {response.get('body', 'Unknown error')}")
-        except Exception as e:
-            print(f"   ❌ Exception: {e}")
-        
-        print("\n2. Testing /add command:")
-        print("-" * 30)
-        add_command = '/add "Local Test Search" 2025-12-15 2025-12-17 232448'
-        event = simulate_telegram_webhook(add_command, test_user_id, test_chat_id)
-        
-        try:
-            response = lambda_handler(event, None)
-            print(f"   Status: {response['statusCode']}")
-            if response['statusCode'] == 200:
-                print("   ✅ /add command sent successfully!")
-                
-                # Check if config was saved locally
-                config = storage.load_user_config(test_user_id)
-                if config and config.get('searches'):
-                    print(f"   ✅ Search saved locally: '{config['searches'][0]['name']}'")
-                else:
-                    print("   ⚠️  Search may not have been saved")
-            else:
-                print(f"   ❌ Error: {response.get('body', 'Unknown error')}")
-        except Exception as e:
-            print(f"   ❌ Exception: {e}")
-        
-        print("\n3. Testing /list command:")
-        print("-" * 30)
-        event = simulate_telegram_webhook("/list", test_user_id, test_chat_id)
-        
-        try:
-            response = lambda_handler(event, None)
-            print(f"   Status: {response['statusCode']}")
-            if response['statusCode'] == 200:
-                print("   ✅ /list command sent successfully!")
-            else:
-                print(f"   ❌ Error: {response.get('body', 'Unknown error')}")
-        except Exception as e:
-            print(f"   ❌ Exception: {e}")
+    """Test webhook dispatch, config persistence, and the outgoing Telegram requests."""
+    start = date.today() + timedelta(days=7)
+    end = start + timedelta(days=2)
+    commands = [
+        ("/start", b"Welcome+to+Campsite+Bot"),
+        (f'/add "Local Test Search" {start} {end} 232448', b"Added"),
+        ("/list", b"Local+Test+Search"),
+    ]
+
+    with tempfile.TemporaryDirectory() as directory:
+        storage = LocalFileStorage(directory)
+        with patch("telegram_handler.boto3.client", return_value=create_mock_s3_client(storage)), \
+             patch("telegram_handler.urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"ok": true}'
+            for command, expected_message in commands:
+                urlopen.reset_mock()
+                response = lambda_handler(simulate_telegram_webhook(command), None)
+                assert response == {"statusCode": 200, "body": "OK"}
+                urlopen.assert_called_once()
+                request = urlopen.call_args.args[0]
+                assert request.full_url == "https://api.telegram.org/bottest-token/sendMessage"
+                assert b"chat_id=123456789" in request.data
+                assert expected_message in request.data
+
+        searches = storage.load_user_config("123456789")["searches"]
+        assert [search["name"] for search in searches] == ["Local Test Search"]
+        assert searches[0]["parks"] == ["232448"]
 
 def get_bot_info():
     """Get information about your bot"""
@@ -267,8 +210,6 @@ def interactive_test():
     storage = LocalFileStorage()
     mock_s3 = create_mock_s3_client(storage)
     
-    from telegram_bot_handler import lambda_handler
-    
     test_user_id = input("Enter test user ID (or press Enter for '123456789'): ").strip()
     if not test_user_id:
         test_user_id = "123456789"
@@ -297,6 +238,12 @@ def interactive_test():
                 print(f"❌ Exception: {e}")
 
 if __name__ == "__main__":
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+
     # Get bot info first
     get_bot_info()
     

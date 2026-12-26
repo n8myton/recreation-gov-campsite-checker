@@ -8,15 +8,14 @@ import pytest
 import requests
 
 import campsite_handler
-from src.campsite_checker.clients.recreation_client import DEFAULT_TIMEOUT, RecreationClient
-from src.telegram_bot import telegram_handler
+import telegram_handler
+from clients.recreation_client import DEFAULT_TIMEOUT, RecreationClient
 
 
 @pytest.fixture(autouse=True)
 def lambda_environment(monkeypatch):
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     monkeypatch.delenv("RECREATION_HTTP_TIMEOUT", raising=False)
-    monkeypatch.setattr(campsite_handler, "RecreationClient", RecreationClient)
     RecreationClient.clear_cache()
     yield
     RecreationClient.clear_cache()
