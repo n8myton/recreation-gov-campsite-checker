@@ -1,3 +1,4 @@
+import calendar
 import logging
 from datetime import datetime
 
@@ -7,6 +8,17 @@ import user_agent
 from utils import formatter
 
 LOG = logging.getLogger(__name__)
+
+
+def _iter_months(start_date, end_date):
+    month_date = datetime(start_date.year, start_date.month, 1)
+    end_month = datetime(end_date.year, end_date.month, 1)
+    while month_date <= end_month:
+        yield month_date
+        if month_date == end_month:
+            break
+        year, month_index = divmod(month_date.month, 12)
+        month_date = month_date.replace(year=month_date.year + year, month=month_index + 1)
 
 
 class RecreationRequestError(RuntimeError):
@@ -70,12 +82,11 @@ class RecreationClient:
     @classmethod
     def get_permit_availability(cls, permit_id, start_date, end_date):
         availability = {}
-        month = datetime(start_date.year, start_date.month, 1)
         url = cls.PERMIT_AVAILABILITY_ENDPOINT.format(permit_id=permit_id)
-        while (month.year, month.month) <= (end_date.year, end_date.month):
+        for month_date in _iter_months(start_date, end_date):
             try:
                 response = cls._send_request(url, {
-                    "start_date": formatter.format_date(month),
+                    "start_date": formatter.format_date(month_date),
                     "commercial_acct": "false",
                     "is_lottery": "false",
                 })
@@ -89,25 +100,24 @@ class RecreationClient:
                     if quota["remaining"] > 0:
                         availability.setdefault(str(division_id), {})[date[:10]] = quota["remaining"]
 
-            if (month.year, month.month) == (end_date.year, end_date.month):
-                break
-            year, month_index = divmod(month.month, 12)
-            month = month.replace(year=month.year + year, month=month_index + 1)
         return availability
 
     @classmethod
     def _get_inyo_permit_availability(cls, permit_id, start_date, end_date):
-        response = cls._send_request(cls.PERMIT_INYO_AVAILABILITY_ENDPOINT.format(permit_id=permit_id), {
-            "start_date": start_date.strftime("%Y-%m-%d"),
-            "end_date": end_date.strftime("%Y-%m-%d"),
-            "commercial_acct": "false",
-        })
         availability = {}
-        for date, divisions in response["payload"].items():
-            for division_id, division in divisions.items():
-                quota = division.get("quota_usage_by_member_daily") or division.get("quota_usage_by_group_daily")
-                if quota and quota["remaining"] > 0:
-                    availability.setdefault(str(division_id), {})[date] = quota["remaining"]
+        url = cls.PERMIT_INYO_AVAILABILITY_ENDPOINT.format(permit_id=permit_id)
+        for month_date in _iter_months(start_date, end_date):
+            last_day = calendar.monthrange(month_date.year, month_date.month)[1]
+            response = cls._send_request(url, {
+                "start_date": month_date.strftime("%Y-%m-%d"),
+                "end_date": month_date.replace(day=last_day).strftime("%Y-%m-%d"),
+                "commercial_acct": "false",
+            })
+            for date, divisions in response["payload"].items():
+                for division_id, division in divisions.items():
+                    quota = division.get("quota_usage_by_member_daily") or division.get("quota_usage_by_group_daily")
+                    if quota and quota["remaining"] > 0:
+                        availability.setdefault(str(division_id), {})[date] = quota["remaining"]
         return availability
 
     @classmethod

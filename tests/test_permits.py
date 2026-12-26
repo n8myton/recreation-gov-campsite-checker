@@ -53,7 +53,7 @@ def test_standard_availability_checks_each_month(monkeypatch):
         }
 
 
-def test_standard_404_uses_inyo_endpoint_with_group_quota_fallback(monkeypatch):
+def test_standard_404_uses_full_inyo_months_and_merges_availability(monkeypatch):
     get = Mock(side_effect=[
         http_response(404),
         http_response(200, {
@@ -64,17 +64,45 @@ def test_standard_404_uses_inyo_endpoint_with_group_quota_fallback(monkeypatch):
                        "quota_usage_by_group_daily": {"total": 5, "remaining": 1}},
             },
         }),
+        http_response(200, {
+            "2027-02-01": {"10": {"quota_usage_by_member_daily": {"total": 10, "remaining": 3}}},
+        }),
     ])
     monkeypatch.setattr(requests, "get", get)
     assert RecreationClient.get_permit_availability(PERMIT_ID, START, END) == {
-        "10": {"2027-01-29": 5},
+        "10": {"2027-01-29": 5, "2027-02-01": 3},
         "11": {"2027-01-29": 1},
     }
+    _, first_month, second_month = get.call_args_list
+    inyo_url = "https://www.recreation.gov/api/permitinyo/445859/availabilityv2"
+    assert first_month.args == second_month.args == (inyo_url,)
+    assert first_month.kwargs["params"] == {
+        "start_date": "2027-01-01", "end_date": "2027-01-31", "commercial_acct": "false",
+    }
+    assert second_month.kwargs["params"] == {
+        "start_date": "2027-02-01", "end_date": "2027-02-28", "commercial_acct": "false",
+    }
+
+
+def test_inyo_partial_month_query_uses_full_leap_year_february(monkeypatch):
+    get = Mock(side_effect=[http_response(404), http_response(200, {})])
+    monkeypatch.setattr(requests, "get", get)
+    assert RecreationClient.get_permit_availability(
+        PERMIT_ID, datetime(2028, 2, 10), datetime(2028, 2, 15),
+    ) == {}
     assert get.call_count == 2
     assert get.call_args.args == ("https://www.recreation.gov/api/permitinyo/445859/availabilityv2",)
     assert get.call_args.kwargs["params"] == {
-        "start_date": "2027-01-29", "end_date": "2027-02-01", "commercial_acct": "false",
+        "start_date": "2028-02-01", "end_date": "2028-02-29", "commercial_acct": "false",
     }
+
+
+def test_inyo_month_error_does_not_return_partial_availability(monkeypatch):
+    get = Mock(side_effect=[http_response(404), http_response(200, {}), http_response(400)])
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(RuntimeError, match="400"):
+        RecreationClient.get_permit_availability(PERMIT_ID, START, END)
+    assert get.call_count == 3
 
 
 def test_availability_api_error_does_not_trigger_fallback(monkeypatch):
