@@ -618,6 +618,22 @@ def telegram_bot_handler(event, context):
     Main Telegram Bot Lambda handler - processes incoming webhook messages
     """
     try:
+        bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+        bucket_name = os.environ.get('CONFIG_BUCKET')
+
+        if not bot_token:
+            return {
+                "statusCode": 500,
+                "body": json.dumps({"error": "TELEGRAM_BOT_TOKEN not set"})
+            }
+
+        if not bucket_name:
+            return {
+                "statusCode": 500,
+                "body": json.dumps({"error": "CONFIG_BUCKET not set"})
+            }
+        
+        # Parse Telegram webhook
         webhook_secret = os.environ.get('TELEGRAM_WEBHOOK_SECRET', '').strip()
         if not webhook_secret or not webhook_secret.isascii():
             print("WARNING: TELEGRAM_WEBHOOK_SECRET is missing or invalid; rejecting Telegram webhook")
@@ -636,7 +652,6 @@ def telegram_bot_handler(event, context):
             print("Rejecting Telegram webhook: missing or invalid secret token")
             return {"statusCode": 403, "body": json.dumps({"error": "Forbidden"})}
 
-        # Parse Telegram webhook
         if 'body' not in event:
             return {
                 "statusCode": 400,
@@ -660,21 +675,6 @@ def telegram_bot_handler(event, context):
             print(f"Ignoring message from unauthorized Telegram user {user_id}")
             return {"statusCode": 200, "body": "OK"}
 
-        bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-        bucket_name = os.environ.get('CONFIG_BUCKET')
-        
-        if not bot_token:
-            return {
-                "statusCode": 500,
-                "body": json.dumps({"error": "TELEGRAM_BOT_TOKEN not set"})
-            }
-        
-        if not bucket_name:
-            return {
-                "statusCode": 500,
-                "body": json.dumps({"error": "CONFIG_BUCKET not set"})
-            }
-        
         chat_id = message['chat']['id']
         text = message.get('text', '')
         

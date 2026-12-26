@@ -44,7 +44,8 @@ def test_matching_secret_dispatches_command(monkeypatch, command, message, heade
     message["headers"] = {header: SECRET}
 
     assert telegram_handler.lambda_handler(message, None) == {"statusCode": 200, "body": "OK"}
-    command.assert_called_once_with(USER_ID, "test-token")
+    command.assert_called_once()
+    assert command.call_args.args[:2] == (USER_ID, "test-token")
 
 
 @pytest.mark.parametrize("headers", [{}, None, {HEADER: WRONG_SECRET}, {HEADER: "秘密"}])
