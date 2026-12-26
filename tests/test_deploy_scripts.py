@@ -20,6 +20,9 @@ def load_script(name):
 verify = load_script("verify_deploy")
 smoke = load_script("smoke_test_packages")
 
+UPDATED = "2026-01-02T03:04:05.678+0000"
+UPDATED_MS = 1767323045678
+
 HEALTHY = ["START RequestId: abc Version: $LATEST", "REPORT RequestId: abc Duration: 1 ms"]
 
 
@@ -45,6 +48,7 @@ def fake_aws(monkeypatch, packages, logs, **overrides):
                 "Sha": base64.b64encode(hashlib.sha256(zip_path.read_bytes()).digest()).decode(),
                 "Runtime": "python3.12",
                 "Handler": "handler.lambda_handler",
+                "Modified": UPDATED,
             }
             return json.dumps({**config, **overrides})
         messages = logs[args[3].removeprefix("/aws/lambda/")]
@@ -97,6 +101,24 @@ def test_status_text_outside_report_lines_is_ignored(monkeypatch, packages):
 def test_bad_function_state_fails(monkeypatch, packages, override):
     fake_aws(monkeypatch, packages, {name: HEALTHY for name in verify.FUNCTIONS}, **override)
     assert verify.main(packages) == 1
+
+
+def test_errors_are_read_from_the_code_update_onwards(monkeypatch, packages):
+    calls = fake_aws(monkeypatch, packages, {name: HEALTHY for name in verify.FUNCTIONS})
+    fake = verify.aws
+    early_error = "[ERROR] Runtime.ImportModuleError"
+
+    def aws(*args):
+        output = fake(*args)
+        # Logged just after the update, before the check started.
+        if args[0] == "logs" and int(args[5]) <= UPDATED_MS:
+            return json.dumps(json.loads(output) + [early_error])
+        return output
+
+    monkeypatch.setattr(verify, "aws", aws)
+    assert verify.main(packages) == 1
+    starts = {int(call[5]) for call in calls if call[0] == "logs"}
+    assert UPDATED_MS in starts
 
 
 def test_log_permission_error_is_not_swallowed(monkeypatch, packages):

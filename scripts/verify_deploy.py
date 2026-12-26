@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 DEPLOYMENT_DIR = Path(__file__).resolve().parent.parent / "deployment"
@@ -48,12 +49,12 @@ def aws(*args):
 
 
 def check_code(function_name, zip_path):
-    """Return a list of problems with the deployed code."""
+    """Return (problems with the deployed code, when it was last updated in epoch ms)."""
     aws("lambda", "wait", "function-updated", "--function-name", function_name)
     config = json.loads(aws(
         "lambda", "get-function-configuration",
         "--function-name", function_name,
-        "--query", "{State:State,Update:LastUpdateStatus,Sha:CodeSha256,Runtime:Runtime,Handler:Handler}",
+        "--query", "{State:State,Update:LastUpdateStatus,Sha:CodeSha256,Runtime:Runtime,Handler:Handler,Modified:LastModified}",
         "--output", "json",
     ))
     print(f"   state={config['State']} update={config['Update']} "
@@ -70,7 +71,8 @@ def check_code(function_name, zip_path):
     local_sha = base64.b64encode(hashlib.sha256(zip_path.read_bytes()).digest()).decode()
     if config["Sha"] != local_sha:
         problems.append("deployed code does not match the package built by this run")
-    return problems
+    modified = datetime.strptime(config["Modified"], "%Y-%m-%dT%H:%M:%S.%f%z")
+    return problems, int(modified.timestamp() * 1000)
 
 
 def log_messages(function_name, since_ms):
@@ -104,9 +106,11 @@ def main(deployment_dir=DEPLOYMENT_DIR):
     log_wait = int(os.environ.get("VERIFY_LOG_WAIT_SECONDS", "150"))
     problems = {name: [] for name in FUNCTIONS}
 
+    updated_ms = {}
     for name, zip_name in FUNCTIONS.items():
         print(f"🔎 {name}: checking deployed code")
-        problems[name] += check_code(name, Path(deployment_dir) / zip_name)
+        found, updated_ms[name] = check_code(name, Path(deployment_dir) / zip_name)
+        problems[name] += found
 
     since_ms = int(time.time() * 1000)
     print(f"⏳ Waiting up to {log_wait}s for {SCHEDULED_FUNCTION} to run the new code")
@@ -117,8 +121,9 @@ def main(deployment_dir=DEPLOYMENT_DIR):
         time.sleep(10)
 
     for name in FUNCTIONS:
-        messages = log_messages(name, since_ms)
-        invocations = completed_invocations(messages)
+        invocations = completed_invocations(log_messages(name, since_ms))
+        # Errors count from the update itself, including any logged while waiting for it.
+        messages = log_messages(name, updated_ms[name])
         print(f"🔎 {name}: {invocations} completed invocation(s) logged since deploy")
         for pattern in FATAL_PATTERNS:
             count = sum(pattern in message for message in messages)
