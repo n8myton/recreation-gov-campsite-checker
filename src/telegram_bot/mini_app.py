@@ -8,12 +8,14 @@ import os
 import pkgutil
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
 
 
 RECREATION_URL = "https://www.recreation.gov"
+AVAILABILITY_ERROR = "Couldn't load live availability from Recreation.gov. Try again shortly."
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -129,6 +131,156 @@ def search_campgrounds(query: str, limit: int = 15) -> list[dict]:
             "url": f"{RECREATION_URL}/camping/campgrounds/{direct_id}",
         })
     return results[:limit]
+
+
+def availability_window(start_date, end_date):
+    today = datetime.now(timezone.utc).date()
+    start = date.fromisoformat(start_date) if start_date else today
+    end = date.fromisoformat(end_date) if end_date else start + timedelta(days=28)
+    if end <= start:
+        raise ValueError("Check-out must be after check-in.")
+    months = (end - timedelta(days=1)).replace(day=1)
+    if (months.year - start.year) * 12 + months.month - start.month >= 3:
+        raise ValueError("Choose dates within at most three calendar months.")
+    return start, end
+
+
+def fetch_availability_month(park_id, month):
+    query = urlencode({"start_date": f"{month.isoformat()}T00:00:00.000Z"})
+    request = Request(
+        f"{RECREATION_URL}/api/camps/availability/campground/{park_id}/month?{query}",
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+    )
+    with urlopen(request, timeout=4) as response:
+        return json.load(response)["campsites"]
+
+
+def availability_stretches(dates):
+    stretches = []
+    for night in dates:
+        end = (date.fromisoformat(night) + timedelta(days=1)).isoformat()
+        if stretches and stretches[-1]["end"] == night:
+            stretches[-1]["end"] = end
+            stretches[-1]["nights"] += 1
+        else:
+            stretches.append({"start": night, "end": end, "nights": 1})
+    return stretches
+
+
+def fetch_campground_availability(park_id, start_date, end_date, *, weekends_only=False,
+                                  fetch_month=fetch_availability_month):
+    park_id = campground_id(park_id)
+    if not park_id:
+        raise ValueError("Use a numeric park ID or Recreation.gov campground URL.")
+    start, end = availability_window(start_date, end_date)
+    months = []
+    month = start.replace(day=1)
+    while month < end:
+        months.append(month)
+        month = (month + timedelta(days=32)).replace(day=1)
+    counts = {}
+    for offset in range((end - start).days):
+        night = start + timedelta(days=offset)
+        if not weekends_only or night.weekday() in (4, 5):
+            counts[night.isoformat()] = 0
+
+    sites = {}
+    with ThreadPoolExecutor(max_workers=len(months)) as pool:
+        for rows in pool.map(fetch_month, [park_id] * len(months), months):
+            for site_id, row in rows.items():
+                if not re.fullmatch(r"[0-9]+", site_id):
+                    continue
+                dates = {night[:10] for night, status in row["availabilities"].items()
+                         if status == "Available" and night[:10] in counts}
+                if not dates:
+                    continue
+                site = sites.setdefault(site_id, {
+                    "site_id": site_id, "site": row.get("site") or site_id,
+                    "loop": row.get("loop") or "", "campsite_type": row.get("campsite_type") or "",
+                    "max_num_people": row.get("max_num_people"),
+                    "available_dates": set(),
+                    "booking_url": f"{RECREATION_URL}/camping/campsites/{site_id}",
+                })
+                site["available_dates"].update(dates)
+    for site in sites.values():
+        dates = sorted(site["available_dates"])
+        for night in dates:
+            counts[night] += 1
+        site.update(available_dates=dates, stretches=availability_stretches(dates))
+    ordered = sorted(sites.values(), key=lambda site: (-len(site["available_dates"]), site["site_id"]))
+    return {
+        "park_id": park_id, "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "days": [{"date": night, "open_count": count} for night, count in counts.items()],
+        "sites": ordered[:40], "total_open_sites": len(ordered),
+        "park_url": f"{RECREATION_URL}/camping/campgrounds/{park_id}",
+    }
+
+
+def change_favorites(favorites, data):
+    change = data.get("action")
+    if change == "remove":
+        park_id = campground_id(data.get("park_id"))
+        if not park_id:
+            raise ValueError("Enter a valid campground ID.")
+        return [park for park in favorites if park["id"] != park_id]
+    if change != "add":
+        raise ValueError("Choose add or remove.")
+    park = data.get("park")
+    if not isinstance(park, dict):
+        raise ValueError("Select a campground to favorite.")
+    park_id = campground_id(park.get("id"))
+    name = park.get("name")
+    if not park_id or not isinstance(name, str) or not name.strip():
+        raise ValueError("Select a campground with a name and valid ID.")
+    if any(item["id"] == park_id for item in favorites):
+        return favorites
+    if len(favorites) >= 12:
+        raise ValueError("You can save up to 12 favorite campgrounds.")
+    details = {key: park[key].strip()[:160] for key in ("parent_name", "city", "state")
+               if isinstance(park.get(key), str) and park[key].strip()}
+    return [*favorites, {"id": park_id, "name": name.strip()[:160], **details}]
+
+
+def check_searches(searches, name, fetch_available):
+    jobs = []
+    for search in searches:
+        if name is not None:
+            if search["name"].lower() != name.lower():
+                continue
+        elif not search.get("enabled", True):
+            continue
+        permit = search.get("search_type") == "permit"
+        if permit and name is None:
+            continue
+        for park_id in [None] if permit else search.get("parks", []):
+            jobs.append((search, park_id))
+
+    def check_one(job):
+        search, park_id = job
+        result = {
+            "name": search["name"], "search_type": search.get("search_type", "campground"),
+            "park_id": park_id, "start_date": search["start_date"], "end_date": search["end_date"],
+            "total_open_sites": 0, "days": [], "sites": [],
+        }
+        if result["search_type"] == "permit":
+            return {**result, "error": "Live permit results aren’t available here. Check Telegram for permit alerts."}
+        try:
+            start = max(date.fromisoformat(search["start_date"]), datetime.now(timezone.utc).date())
+            end = date.fromisoformat(search["end_date"])
+            if end <= start:
+                return {**result, "error": "These search dates have passed."}
+            third_month = (start.replace(day=1) + timedelta(days=62)).replace(day=1)
+            limit = (third_month + timedelta(days=32)).replace(day=1)
+            availability = fetch_available(
+                park_id, start.isoformat(), min(end, limit).isoformat(),
+                weekends_only=search.get("weekends_only", False),
+            )
+            return {**result, **availability, "truncated": end > limit}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {**result, "error": AVAILABILITY_ERROR}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(check_one, jobs))
 
 
 def mini_app_route(event):
@@ -254,7 +406,8 @@ def new_search(data, name):
 
 
 def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
-                            save_config_fn=None, manual_check_fn=None):
+                            save_config_fn=None, manual_check_fn=None, *,
+                            fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds):
     method, action, query = mini_app_route(event)
     if method == "OPTIONS":
         return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
@@ -267,6 +420,8 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     allowed_methods = {
         "campgrounds": ("GET",),
+        "availability": ("GET",),
+        "favorites": ("POST",),
         "searches": ("GET", "POST"),
         "toggle": ("POST",),
         "toggle_mixed_sites": ("POST",),
@@ -294,38 +449,69 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     if action == "campgrounds":
         try:
-            return json_response(200, {"results": search_campgrounds(query.get("q") or "")})
+            return json_response(200, {"results": find_campgrounds(query.get("q") or "")})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
 
-    if action == "check":
-        if manual_check_fn is not None:
-            manual_check_fn(user_id, bot_token, bucket_name, user_id)
-        return json_response(200, {"ok": True})
+    if action == "availability":
+        park_id = campground_id(query.get("park_id"))
+        if not park_id:
+            return json_response(400, {"error": "Enter a valid campground ID."})
+        try:
+            start, end = availability_window(query.get("start_date"), query.get("end_date"))
+        except (ValueError, TypeError, OverflowError) as error:
+            return json_response(400, {"error": str(error)})
+        try:
+            result = fetch_available(
+                park_id, start.isoformat(), end.isoformat(),
+                weekends_only=query.get("weekends_only") == "true",
+            )
+            return json_response(200, result)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            return json_response(502, {"error": AVAILABILITY_ERROR})
 
     if method == "POST":
         try:
-            data = parse_body(event)
-            name = search_name(data)
+            data = {} if action == "check" and event.get("body") in (None, "", "null") else parse_body(event)
+            if action not in ("check", "favorites") or (action == "check" and "name" in data):
+                name = search_name(data)
+            else:
+                name = None
             if action == "searches":
                 name = name.strip()
                 added = new_search(data, name)
         except ValueError as error:
             return json_response(400, {"error": str(error)})
 
-    if load_config_fn is None or (method == "POST" and save_config_fn is None):
+    if load_config_fn is None or (method == "POST" and action != "check" and save_config_fn is None):
         from telegram_handler import load_user_config, save_user_config
         load_config_fn = load_config_fn or load_user_config
         save_config_fn = save_config_fn or save_user_config
 
     config = load_config_fn(bucket_name, user_id)
+    if action == "check":
+        if manual_check_fn is not None:
+            manual_check_fn(user_id, bot_token, bucket_name, user_id)
+        return json_response(200, {
+            "ok": True, "results": check_searches((config or {}).get("searches", []), name, fetch_available),
+        })
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
     searches = config.get("searches", [])
     if method == "GET":
         return json_response(200, {
             "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
+            "favorites": config.get("favorites", []),
         })
+
+    if action == "favorites":
+        try:
+            favorites = change_favorites(config.get("favorites", []), data)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+        if not save_config_fn(bucket_name, user_id, {**config, "favorites": favorites}):
+            return json_response(500, {"error": "Couldn't save your favorites."})
+        return json_response(200, {"favorites": favorites})
 
     index = next((i for i, search in enumerate(searches)
                   if search["name"].lower() == name.lower()), None)

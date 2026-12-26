@@ -37,6 +37,9 @@ def app():
     load = Mock(side_effect=lambda *_: storage)
     save = Mock(side_effect=lambda _bucket, _user, config: storage.update(config) is None)
     check = Mock()
+    fetch_available = Mock(return_value={
+        "days": [], "sites": [], "total_open_sites": 0,
+    })
 
     def request(method="GET", action=None, body=None, *, auth=True, query=None, path=None, v2=False, **extra):
         event = {
@@ -49,8 +52,10 @@ def app():
             event.update(rawPath=path or "/", requestContext={"http": {"method": method}})
         else:
             event.update(httpMethod=method, path=path or "/prod")
-        return mini_app.handle_mini_app_request(event, TOKEN, "bucket", load, save, check)
+        return mini_app.handle_mini_app_request(event, TOKEN, "bucket", load, save, check,
+                                               fetch_available=fetch_available)
 
+    request.fetch_available = fetch_available
     return request, load, save, check, storage
 
 
@@ -148,7 +153,7 @@ def test_search_lifecycle(app, valid_search):
     request, load, save, check, storage = app
     first = request(action="searches")
     assert first["statusCode"] == 200
-    assert json.loads(first["body"]) == {"searches": [], "archived_searches": [], "user": USER}
+    assert json.loads(first["body"]) == {"searches": [], "archived_searches": [], "favorites": [], "user": USER}
     load.assert_called_once_with("bucket", USER["id"])
 
     added = request("POST", "searches", valid_search)
@@ -172,7 +177,7 @@ def test_search_lifecycle(app, valid_search):
     assert request("POST", "toggle", {"name": "not found"})["statusCode"] == 404
     assert request("POST", "delete", {"name": "not found"})["statusCode"] == 404
 
-    assert json.loads(request("POST", "check")["body"]) == {"ok": True}
+    assert json.loads(request("POST", "check")["body"]) == {"ok": True, "results": []}
     check.assert_called_once_with(USER["id"], TOKEN, "bucket", USER["id"])
     removed = request("POST", "delete", {"name": "UPPER PINES"})
     assert removed["statusCode"] == 200
@@ -185,8 +190,73 @@ def test_searches_includes_archived_searches(app):
     archived = {"name": "Past trip", "enabled": False, "archived_at": "2025-05-10T00:00:00"}
     storage["archived_searches"] = [archived]
     assert json.loads(request(action="searches")["body"]) == {
-        "searches": [], "archived_searches": [archived], "user": USER,
+        "searches": [], "archived_searches": [archived], "favorites": [], "user": USER,
     }
+
+
+def test_campground_availability_across_months(app, monkeypatch):
+    request, *_ = app
+    seen = set()
+
+    def upstream(req, timeout):
+        url = urlsplit(req.full_url)
+        assert url.path.endswith("/campground/232447/month")
+        month = parse_qs(url.query)["start_date"][0]
+        seen.add(month)
+        dates = {"2027-01-31T00:00:00Z": "Available"} if "-01-01" in month else {
+            "2027-02-01T00:00:00Z": "Available", "2027-02-02T00:00:00Z": "Reserved",
+        }
+        return io.StringIO(json.dumps({"campsites": {"12": {
+            "availabilities": dates, "site": "A12", "loop": "A", "campsite_type": "TENT", "max_num_people": 6,
+        }}}))
+
+    monkeypatch.setattr(mini_app, "urlopen", upstream)
+    request.fetch_available.side_effect = mini_app.fetch_campground_availability
+    query = {"park_id": "232447", "start_date": "2027-01-31", "end_date": "2027-02-03"}
+    response = request(action="availability", query=query)
+    assert response["statusCode"] == 200
+    result = json.loads(response["body"])
+    assert seen == {"2027-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z"}
+    assert result["days"] == [
+        {"date": "2027-01-31", "open_count": 1}, {"date": "2027-02-01", "open_count": 1},
+        {"date": "2027-02-02", "open_count": 0},
+    ]
+    assert result["total_open_sites"] == 1
+    assert result["sites"][0]["stretches"] == [{"start": "2027-01-31", "end": "2027-02-02", "nights": 2}]
+    assert result["sites"][0]["booking_url"] == "https://www.recreation.gov/camping/campsites/12"
+    weekend = request(action="availability", query={**query, "weekends_only": "true"})
+    assert json.loads(weekend["body"])["sites"] == []
+    assert request(action="availability", query={**query, "end_date": "2027-05-01"})["statusCode"] == 400
+    request.fetch_available.side_effect = OSError
+    assert request(action="availability", query=query)["statusCode"] == 502
+
+
+def test_favorites_add_remove_and_list(app):
+    request, _, save, *_ = app
+    park = {"id": "232447", "name": "Upper Pines", "state": "CA"}
+    data = {"action": "add", "park": park}
+    assert request("POST", "favorites", {"action": "add", "park": {}})["statusCode"] == 400
+    save.assert_not_called()
+    assert json.loads(request("POST", "favorites", data)["body"]) == {"favorites": [park]}
+    assert json.loads(request("POST", "favorites", data)["body"]) == {"favorites": [park]}
+    assert json.loads(request(action="searches")["body"])["favorites"] == [park]
+    removed = request("POST", "favorites", {"action": "remove", "park_id": park["id"]})
+    assert json.loads(removed["body"]) == {"favorites": []}
+
+
+def test_check_returns_live_results_and_handles_upstream_errors(app, valid_search):
+    request, _, _, notify, _ = app
+    request("POST", "searches", valid_search)
+    request("POST", "searches", {**valid_search, "name": "Paused search"})
+    request("POST", "toggle", {"name": "Paused search"})
+    results = json.loads(request("POST", "check", {})["body"])["results"]
+    assert [(row["name"], row["park_id"]) for row in results] == [("Upper Pines", "232447")]
+    notify.assert_called_once_with(USER["id"], TOKEN, "bucket", USER["id"])
+    request.fetch_available.side_effect = OSError
+    named = json.loads(request("POST", "check", {"name": "Paused search"})["body"])
+    assert named["ok"]
+    assert named["results"][0]["name"] == "Paused search"
+    assert named["results"][0]["error"] == mini_app.AVAILABILITY_ERROR
 
 
 @pytest.mark.parametrize("permit_id, options", [
@@ -402,8 +472,8 @@ def test_invalid_json_and_storage_errors(app, valid_search):
     assert request(action="searches")["statusCode"] == 500
     response = mini_app.handle_mini_app_request({
         "httpMethod": "POST", "path": "/api/check", "headers": {"X-Telegram-Init-Data": signed_data()},
-    }, TOKEN, "bucket")
-    assert json.loads(response["body"]) == {"ok": True}
+    }, TOKEN, "bucket", load_config_fn=load)
+    assert json.loads(response["body"]) == {"ok": True, "results": []}
 
 
 @pytest.fixture
@@ -471,11 +541,12 @@ def test_authenticated_browser_post_without_webhook_secret(webhook, monkeypatch)
     monkeypatch.delenv("TELEGRAM_WEBHOOK_SECRET")
     check = Mock()
     monkeypatch.setattr(telegram_handler, "handle_manual_check_request", check)
+    monkeypatch.setattr(telegram_handler, "load_user_config", lambda *_: {"searches": []})
     response = telegram_handler.lambda_handler({
         "httpMethod": "POST",
         "queryStringParameters": {"api": "check"},
         "headers": {"X-Telegram-Init-Data": signed_data()},
     }, None)
     assert response["statusCode"] == 200
-    assert json.loads(response["body"]) == {"ok": True}
+    assert json.loads(response["body"]) == {"ok": True, "results": []}
     check.assert_called_once_with(USER["id"], TOKEN, "bucket", USER["id"])
