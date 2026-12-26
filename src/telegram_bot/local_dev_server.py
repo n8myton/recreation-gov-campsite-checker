@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 from datetime import date, timedelta
@@ -22,6 +23,7 @@ def main():
     token = secrets.token_hex(32)
     config = {"searches": []}
     if args.demo:
+        os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),

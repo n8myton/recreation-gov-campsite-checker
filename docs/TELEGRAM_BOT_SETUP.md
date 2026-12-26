@@ -45,6 +45,11 @@ web host is required. If the Mini App is not served at the stage root
 (for example, a custom domain or a `/telegram-webhook` route), set the
 Lambda's `MINI_APP_URL` environment variable to the full public HTTPS URL.
 
+Set the Lambda's `ALLOWED_TELEGRAM_USER_IDS` environment variable to the
+owner's numeric Telegram user ID. The Mini App API denies access if the
+signed user's ID is not on the comma-separated allowlist, including when
+the allowlist is unset or empty.
+
 After deployment, send `/app` to the bot in a private chat and tap **Open
 Search Manager**. Set up or edit searches there; availability alerts still
 arrive as messages from the bot.

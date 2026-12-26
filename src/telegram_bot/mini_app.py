@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import pkgutil
 import re
 import time
@@ -223,18 +224,24 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         response = json_response(405, {"error": "Method not allowed."})
         response["headers"]["Allow"] = ", ".join(allowed_methods[action])
         return response
-    if action == "campgrounds":
-        try:
-            return json_response(200, {"results": search_campgrounds(query.get("q") or "")})
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
-
     headers = {key.lower(): value for key, value in (event.get("headers") or {}).items()}
     try:
         user = validate_telegram_init_data(headers.get("x-telegram-init-data", ""), bot_token)
     except ValueError as error:
         return json_response(401, {"error": str(error)})
     user_id = user["id"]
+    allowed_user_ids = {
+        value for raw in os.environ.get("ALLOWED_TELEGRAM_USER_IDS", "").split(",")
+        if re.fullmatch(r"[0-9]+", value := raw.strip())
+    }
+    if str(user_id) not in allowed_user_ids:
+        return json_response(403, {"error": "Unauthorized Telegram user"})
+
+    if action == "campgrounds":
+        try:
+            return json_response(200, {"results": search_campgrounds(query.get("q") or "")})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
 
     if action == "check":
         if manual_check_fn is not None:

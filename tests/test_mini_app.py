@@ -26,8 +26,9 @@ def signed_data(token=TOKEN, **overrides):
 
 
 @pytest.fixture(autouse=True)
-def clock(monkeypatch):
+def app_environment(monkeypatch):
     monkeypatch.setattr(mini_app.time, "time", lambda: NOW)
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", str(USER["id"]))
 
 
 @pytest.fixture
@@ -83,7 +84,8 @@ def test_init_data_max_age_is_configurable():
         mini_app.validate_telegram_init_data(signed_data(auth_date=str(NOW - 6)), TOKEN, 5)
 
 
-def test_html_preflight_and_unknown_routes(app):
+def test_html_preflight_and_unknown_routes(app, monkeypatch):
+    monkeypatch.delenv("ALLOWED_TELEGRAM_USER_IDS")
     request, *_ = app
     html = request(auth=False)
     assert html["statusCode"] == 200
@@ -109,9 +111,9 @@ def test_campground_lookup_filters_and_formats_results(app, monkeypatch):
     ]
     upstream = Mock(side_effect=lambda *_args, **_kwargs: io.StringIO(json.dumps({"results": rows})))
     monkeypatch.setattr(mini_app, "urlopen", upstream)
-    assert json.loads(request(action="campgrounds", auth=False)["body"]) == {"results": []}
+    assert json.loads(request(action="campgrounds")["body"]) == {"results": []}
     upstream.assert_not_called()
-    response = request(v2=True, path="/prod/api/campgrounds", query={"q": "Upper Pines"}, auth=False)
+    response = request(v2=True, path="/prod/api/campgrounds", query={"q": "Upper Pines"})
     assert response["statusCode"] == 200
     assert json.loads(response["body"]) == {"results": [{
         "id": "232447", "name": "Upper Pines", "parent_name": "Yosemite",
@@ -204,15 +206,42 @@ def test_invalid_create_requests(app, valid_search, key, value):
 
 
 @pytest.mark.parametrize(("method", "action"), [
-    ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"), ("POST", "check"),
+    ("GET", "campgrounds"), ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"),
+    ("POST", "check"),
 ])
-def test_private_routes_require_signed_identity(app, method, action):
+def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app
+    lookup = Mock()
+    monkeypatch.setattr(mini_app, "search_campgrounds", lookup)
     assert request(method, action, auth=False)["statusCode"] == 401
     assert request(method, action, auth=signed_data("wrong-token"))["statusCode"] == 401
+    other_user = signed_data(user=json.dumps({"id": 321}))
+    forbidden = request(method, action, auth=other_user)
+    assert forbidden["statusCode"] == 403
+    assert json.loads(forbidden["body"]) == {"error": "Unauthorized Telegram user"}
     load.assert_not_called()
     save.assert_not_called()
     check.assert_not_called()
+    lookup.assert_not_called()
+
+
+def test_allowlist_accepts_numeric_ids_and_ignores_other_values(app, monkeypatch):
+    request, *_ = app
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", " 321 , bad-id, 123 , ")
+    assert request(action="searches")["statusCode"] == 200
+
+
+@pytest.mark.parametrize("allowlist", [None, "", "foo, +123, １２３, -123, , 123abc"])
+def test_allowlist_fails_closed(app, monkeypatch, allowlist):
+    request, load, *_ = app
+    if allowlist is None:
+        monkeypatch.delenv("ALLOWED_TELEGRAM_USER_IDS")
+    else:
+        monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", allowlist)
+    response = request(action="searches")
+    assert response["statusCode"] == 403
+    assert json.loads(response["body"]) == {"error": "Unauthorized Telegram user"}
+    load.assert_not_called()
 
 
 def test_invalid_json_and_storage_errors(app, valid_search):
