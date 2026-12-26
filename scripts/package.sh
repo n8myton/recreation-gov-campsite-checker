@@ -25,13 +25,12 @@ package_telegram() {
     # Remove old package
     rm -f "$DEPLOYMENT_DIR/telegram_bot.zip"
     
-    # Create new package (just the handler, boto3 included in Lambda runtime)
-    zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py
+    # boto3 is included in the Lambda runtime.
+    zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py mini_app.py mini_app.html
     
     # Check size
     SIZE=$(du -h "$DEPLOYMENT_DIR/telegram_bot.zip" | cut -f1)
     echo -e "${GREEN}✅ Telegram bot packaged: ${SIZE}${NC}"
-    echo -e "   Expected size: 5-10 KB"
     echo ""
 }
 
@@ -104,4 +103,3 @@ echo ""
 echo "Next steps:"
 echo "  1. Deploy: ./scripts/deploy.sh [campbot|telegram|all]"
 echo "  2. Or manually: aws lambda update-function-code --function-name campbot --zip-file fileb://deployment/campsite_checker.zip"
-

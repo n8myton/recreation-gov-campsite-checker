@@ -222,6 +222,7 @@ def mock_services(monkeypatch):
     monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
     monkeypatch.setenv("CONFIG_BUCKET", "configs")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "42")
     telegram = Mock(return_value={"ok": True})
     monkeypatch.setattr(campsite_handler, "send_telegram_notification", telegram)
     monkeypatch.setattr(telegram_handler, "send_telegram_notification", telegram)

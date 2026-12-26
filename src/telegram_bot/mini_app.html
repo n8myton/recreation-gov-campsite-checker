@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Campsite Search Manager</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --page: var(--tg-theme-secondary-bg-color, #eef3ed);
+      --card: var(--tg-theme-bg-color, #fff);
+      --ink: var(--tg-theme-text-color, #162923);
+      --muted: var(--tg-theme-hint-color, #516860);
+      --accent: var(--tg-theme-button-color, #245c48);
+      --on-accent: var(--tg-theme-button-text-color, #fff);
+      --line: color-mix(in srgb, var(--ink) 15%, var(--card));
+      font: 16px/1.45 system-ui, sans-serif;
+      background: var(--page);
+      color: var(--ink);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100%, 38rem); margin: auto; padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
+    .hero { background: var(--accent); color: var(--on-accent); padding: 24px; border-radius: 22px; }
+    .hero p { margin: 6px 0 0; }
+    .eyebrow { font-weight: 700; font-size: .72rem; letter-spacing: .13em; text-transform: uppercase; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 7vw, 2.25rem); letter-spacing: -.04em; }
+    h2 { font-size: 1.27rem; }
+    h3 { font-size: 1.05rem; overflow-wrap: anywhere; }
+    .tabs { display: flex; gap: 5px; background: var(--card); padding: 5px; border-radius: 13px; margin: 16px 0; border: 1px solid var(--line); }
+    button { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px; padding: 9px 12px; font: inherit; font-weight: 650; cursor: pointer; min-height: 44px; }
+    .tabs button { flex: 1; border: 0; color: var(--muted); }
+    .tabs button[aria-selected="true"], .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hero, .panel { overflow-wrap: anywhere; }
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    .section-heading, .card-heading, .actions, .badges { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .section-heading, .card-heading { justify-content: space-between; }
+    .list { display: grid; gap: 10px; margin-top: 12px; }
+    .muted, .hint { color: var(--muted); font-size: .875rem; }
+    .badge { background: var(--page); padding: 3px 8px; border-radius: 20px; font-weight: 650; font-size: .75rem; }
+    .active { color: var(--on-accent); background: var(--accent); }
+    .badges, .actions { margin-top: 10px; }
+    .empty { border: 1px dashed var(--line); text-align: center; }
+    .empty p { margin: 4px 0 12px; }
+    form { display: grid; gap: 14px; }
+    label { display: grid; gap: 4px; font-size: .9rem; font-weight: 650; }
+    input:not([type="checkbox"]) { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--card); padding: 8px; font: inherit; font-size: 16px; }
+    .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .checkbox { display: flex; align-items: center; min-height: 44px; }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+    .results { display: grid; max-height: 14rem; overflow: auto; }
+    .result { display: grid; text-align: left; border-radius: 0; }
+    .result + .result { border-top: 0; }
+    .result .muted { font-weight: 400; }
+    .notice { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+    .toast { position: fixed; z-index: 1; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); background: var(--accent); color: var(--on-accent); border-radius: 20px; padding: 9px 16px; box-shadow: 0 3px 16px #0003; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <p class="eyebrow">🏕️ Campsite Bot</p>
+    <h1>Campsite Search Manager</h1>
+    <p>Set up searches here. Get availability alerts in Telegram.</p>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Search manager">
+    <button id="list-tab" type="button" role="tab" aria-controls="list-panel" aria-selected="true">My Searches</button>
+    <button id="new-tab" type="button" role="tab" aria-controls="new-panel" aria-selected="false">New Search</button>
+  </div>
+  <section id="list-panel" role="tabpanel" aria-labelledby="list-tab">
+    <div class="section-heading">
+      <h2>Saved searches</h2>
+      <button id="check" type="button" disabled>Check Now</button>
+    </div>
+    <p id="list-error" class="notice" role="alert" hidden></p>
+    <div id="searches" class="list" aria-live="polite"><p class="muted">Loading searches…</p></div>
+  </section>
+
+  <section id="new-panel" class="panel" role="tabpanel" aria-labelledby="new-tab" hidden>
+    <form id="search-form">
+      <div>
+        <h2>Watch a campground</h2>
+        <p class="muted">Choose a campground and the dates you can travel.</p>
+      </div>
+      <div>
+        <label for="campground">Campground</label>
+        <input type="search" id="campground" aria-describedby="campground-status" autocomplete="off" placeholder="e.g. Upper Pines">
+        <p class="hint" id="campground-status" aria-live="polite">Search by name, paste a Recreation.gov URL, or enter a park ID.</p>
+        <div class="results" id="results"></div>
+      </div>
+      <div class="dates">
+        <label>Check-in<input id="start-date" type="date" required></label>
+        <label>Check-out<input id="end-date" type="date" required></label>
+      </div>
+      <p id="date-summary" class="hint" aria-live="polite">Choose dates to see the number of nights.</p>
+      <label>Consecutive nights <input id="nights" type="number" min="1" step="1" inputmode="numeric" placeholder="Entire date range"></label>
+      <label class="checkbox"><input id="weekends" type="checkbox"> Weekends only</label>
+      <label>Search name<input id="name" type="text" placeholder="e.g. Yosemite getaway" required></label>
+      <p id="form-error" class="notice" role="alert" hidden></p>
+      <button id="save" class="primary">Save Search</button>
+    </form>
+  </section>
+  <p id="toast" class="toast" role="status" hidden></p>
+</main>
+
+<script>
+  const telegram = window.Telegram?.WebApp;
+  telegram?.ready();
+  telegram?.expand();
+
+  const get = (id) => document.getElementById(id);
+  const list = get('searches');
+  const form = get('search-form');
+  const campground = get('campground');
+  const campgroundStatus = get('campground-status');
+  const results = get('results');
+  const start = get('start-date');
+  const end = get('end-date');
+  const nights = get('nights');
+  const nameInput = get('name');
+  const check = get('check');
+  const save = get('save');
+  const campgroundHint = campgroundStatus.textContent;
+  const day = 86400000;
+  let searches = [], selected = null, autoName = '', demo = false, loaded = false, busy = false;
+  let lookupTimer, lookupVersion = 0, toastTimer;
+
+  async function api(action, data, query = {}) {
+    const response = await fetch('?' + new URLSearchParams({ api: action, ...query }), {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: {
+        'X-Telegram-Init-Data': telegram?.initData || '',
+        ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    if (response.headers.get('X-Mini-App-Demo') === 'true') demo = true;
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Something went wrong. Please try again.');
+    return payload;
+  }
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function button(text, handler, className) {
+    const control = element('button', text, className);
+    control.type = 'button';
+    control.addEventListener('click', handler);
+    return control;
+  }
+
+  function show(tab, focus = false) {
+    for (const name of ['list', 'new']) {
+      const active = tab === name;
+      get(name + '-tab').setAttribute('aria-selected', active);
+      get(name + '-panel').hidden = !active;
+    }
+    if (focus) get(tab + '-tab').focus();
+  }
+
+  function notice(id, text = '') {
+    const node = get(id);
+    node.textContent = text;
+    node.hidden = !text;
+  }
+
+  function toast(text) {
+    notice('toast', text);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => notice('toast'), 3800);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    check.disabled = busy || !searches.some((search) => search.enabled !== false);
+    save.disabled = busy || !loaded;
+    list.querySelectorAll('button').forEach((control) => control.disabled = busy);
+  }
+
+  function render() {
+    list.replaceChildren();
+    if (!searches.length) {
+      const empty = element('article', undefined, 'panel empty');
+      empty.append(element('h3', 'No searches yet'), element('p', 'Add a campground and dates to start watching for openings.', 'muted'),
+        button('Create a search', () => show('new', true), 'primary'));
+      list.append(empty);
+    }
+    for (const search of searches) {
+      const active = search.enabled !== false;
+      const card = element('article', undefined, 'panel');
+      const heading = element('div', undefined, 'card-heading');
+      heading.append(element('h3', search.name), element('span', active ? 'Active' : 'Paused', active ? 'badge active' : 'badge'));
+      const parks = (search.parks || []).map((park) => '#' + park).join(', ');
+      const badges = element('div', undefined, 'badges');
+      if (search.nights) badges.append(element('span', search.nights + (search.nights === 1 ? ' night' : ' nights'), 'badge'));
+      if (search.weekends_only) badges.append(element('span', 'Weekends only', 'badge'));
+      const actions = element('div', undefined, 'actions');
+      actions.append(button(active ? 'Pause' : 'Enable', () => update('toggle', search.name)),
+        button('Delete', () => {
+          if (window.confirm('Delete “' + search.name + '”?')) update('delete', search.name);
+        }));
+      card.append(heading, element('p', 'Campground ' + (parks || 'not specified'), 'muted'),
+        element('p', search.start_date + ' → ' + search.end_date), badges, actions);
+      list.append(card);
+    }
+    setBusy(busy);
+  }
+
+  async function update(action, name) {
+    if (busy) return;
+    setBusy(true);
+    notice('list-error');
+    try {
+      const response = await api(action, { name });
+      searches = response.searches;
+      render();
+      toast(action === 'delete' ? 'Search deleted' : 'Search updated');
+    } catch (error) {
+      notice('list-error', error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function selectCampground(park) {
+    selected = park;
+    campground.value = park.name;
+    results.replaceChildren();
+    campgroundStatus.textContent = 'Selected: ' + park.name + ' · #' + park.id;
+    if (!nameInput.value || nameInput.value === autoName) {
+      nameInput.value = park.name;
+      autoName = park.name;
+    }
+  }
+
+  function directId(query) {
+    if (/^[0-9]+$/.test(query)) return query;
+    return query.match(/^(?:https?:\/\/)?(?:www\.)?recreation\.gov\/camping\/campgrounds\/([0-9]+)\/?(?:[?#].*)?$/i)?.[1];
+  }
+
+  campground.addEventListener('input', () => {
+    selected = null;
+    results.replaceChildren();
+    clearTimeout(lookupTimer);
+    const version = ++lookupVersion;
+    const q = campground.value.trim();
+    if (q.length < 2 && !directId(q)) {
+      campgroundStatus.textContent = campgroundHint;
+      return;
+    }
+    campgroundStatus.textContent = 'Looking up campgrounds…';
+    lookupTimer = setTimeout(async () => {
+      try {
+        const response = await api('campgrounds', undefined, { q });
+        if (version !== lookupVersion) return;
+        for (const park of response.results) {
+          const option = button(park.name, () => selectCampground(park), 'result');
+          const details = [park.parent_name || park.city, park.state, '#' + park.id].filter(Boolean).join(' · ');
+          option.append(element('span', details, 'muted'));
+          results.append(option);
+        }
+        campgroundStatus.textContent = response.results.length ? 'Select a campground below.' : 'No campgrounds found. Try another name or a park ID.';
+      } catch (error) {
+        if (version === lookupVersion) campgroundStatus.textContent = error.message;
+      }
+    }, 300);
+  });
+
+  function today() {
+    const now = new Date();
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  }
+
+  function dateSummary() {
+    const first = Date.parse(start.value);
+    end.min = Number.isFinite(first) ? new Date(first + day).toISOString().slice(0, 10) : today();
+    const count = (Date.parse(end.value) - first) / day;
+    if (count > 0) {
+      nights.max = count;
+      get('date-summary').textContent = count === 1 ? '1 night in this date range.' : count + ' nights in this date range.';
+    } else {
+      nights.removeAttribute('max');
+      get('date-summary').textContent = 'Choose dates to see the number of nights.';
+    }
+  }
+
+  start.min = today();
+  start.addEventListener('input', dateSummary);
+  end.addEventListener('input', dateSummary);
+  dateSummary();
+
+  get('list-tab').addEventListener('click', () => show('list'));
+  get('new-tab').addEventListener('click', () => show('new'));
+  check.addEventListener('click', async () => {
+    setBusy(true);
+    notice('list-error');
+    try {
+      await api('check', {});
+      toast(demo ? 'Demo only: no Telegram alert sent' : 'Check requested. See Telegram for updates.');
+    } catch (error) {
+      notice('list-error', error.message);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy || !loaded) return;
+    notice('form-error');
+    const parkId = selected?.id || directId(campground.value.trim());
+    if (!parkId) {
+      notice('form-error', 'Select a campground from the results or enter its URL or park ID.');
+      campground.focus();
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await api('searches', {
+        name: nameInput.value, park_id: parkId, start_date: start.value, end_date: end.value,
+        weekends_only: get('weekends').checked,
+        ...(nights.value ? { nights: Number(nights.value) } : {}),
+      });
+      searches = response.searches;
+      form.reset();
+      selected = null;
+      autoName = '';
+      ++lookupVersion;
+      results.replaceChildren();
+      campgroundStatus.textContent = campgroundHint;
+      dateSummary();
+      render();
+      show('list', true);
+      toast('Search saved');
+    } catch (error) {
+      notice('form-error', error.message);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  const load = async () => {
+    setBusy(true);
+    notice('list-error');
+    try {
+      searches = (await api('searches')).searches;
+      loaded = true;
+      render();
+      notice('form-error');
+    } catch (error) {
+      notice('list-error', error.message);
+      notice('form-error', error.message);
+      list.replaceChildren(button('Retry', load));
+    } finally {
+      setBusy(false);
+    }
+  };
+  load();
+</script>
+</body>
+</html>

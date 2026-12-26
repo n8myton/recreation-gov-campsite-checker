@@ -35,6 +35,30 @@ aws apigateway get-rest-apis
 
 Your webhook URL will be: `https://YOUR_API_ID.execute-api.REGION.amazonaws.com/prod`
 
+### Enable the Telegram Search Manager
+
+Deploy the Telegram Lambda with `make package-telegram`, then configure
+API Gateway to send both `GET` and `POST` on the Mini App URL to the
+same Lambda using a proxy integration. Redeploy the API stage after adding
+the `GET` route. The page and its API use the same URL, so no separate
+web host is required. If the Mini App is not served at the stage root
+(for example, a custom domain or a `/telegram-webhook` route), set the
+Lambda's `MINI_APP_URL` environment variable to the full public HTTPS URL.
+
+Set the Lambda's `ALLOWED_TELEGRAM_USER_IDS` environment variable to the
+owner's numeric Telegram user ID. The Mini App API denies access if the
+signed user's ID is not on the comma-separated allowlist, including when
+the allowlist is unset or empty.
+
+After deployment, send `/app` to the bot in a private chat and tap **Open
+Search Manager**. Set up or edit searches there; availability alerts still
+arrive as messages from the bot.
+
+To try the form locally without Telegram or AWS, run
+`python3 src/telegram_bot/local_dev_server.py --demo` and visit
+`http://127.0.0.1:8080`. The demo uses live campground lookup and stores
+sample searches and edits in memory. It does not send alerts.
+
 ### Configure Telegram Webhook
 
 ```bash
@@ -56,13 +80,24 @@ You should see your webhook URL and `pending_update_count: 0`.
 
 Both Lambda functions need the bot token:
 
+Set `ALLOWED_TELEGRAM_USER_IDS` on the `campbot-telegram-bot` Lambda (AWS
+Console → **Configuration** → **Environment variables**, or the CLI below).
+To find your numeric Telegram user ID, send `/start` to your bot and look
+in CloudWatch Logs (`/aws/lambda/campbot-telegram-bot`) for
+`Ignoring message from unauthorized Telegram user` at the time you sent it.
+Use the ID at the end of that line. For a private bot, set just your ID; to
+allow more people, separate their IDs with commas. The bot silently ignores
+everyone else and replies to no one if the list is missing, empty, or
+contains no valid IDs.
+
 ```bash
 # For Telegram Bot Lambda
 aws lambda update-function-configuration \
   --function-name campbot-telegram-bot \
   --environment Variables='{
     "TELEGRAM_BOT_TOKEN":"YOUR_BOT_TOKEN",
-    "CONFIG_BUCKET":"your-s3-bucket-name"
+    "CONFIG_BUCKET":"your-s3-bucket-name",
+    "ALLOWED_TELEGRAM_USER_IDS":"YOUR_NUMERIC_TELEGRAM_USER_ID"
   }'
 
 # For Campsite Checker Lambda
