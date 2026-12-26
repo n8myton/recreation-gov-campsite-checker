@@ -76,6 +76,10 @@ def test_first_single_site_triggers_alert_after_mixed_only_availability(search, 
 
 
 def test_manual_check_sends_mixed_plan_details(search, monkeypatch):
+    archive_expired_searches = handler.archive_expired_searches
+    monkeypatch.setattr(
+        handler, "archive_expired_searches", lambda config: archive_expired_searches(config, date(2026, 7, 2))
+    )
     monkeypatch.setattr(handler, "load_user_config", Mock(return_value={"searches": [search]}))
     is_search_expired = handler.is_search_expired
     monkeypatch.setattr(

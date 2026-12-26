@@ -221,13 +221,16 @@ def test_telegram_check_passes_config_without_logging_token(monkeypatch, caplog,
     invoke = Mock(return_value={"StatusCode": 200, "Payload": BytesIO(b"{}")})
     send = Mock()
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", token)
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret")
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "42")
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
     monkeypatch.setattr(telegram_handler, "load_user_config", load)
     monkeypatch.setattr(telegram_handler.boto3, "client", Mock(return_value=Mock(invoke=invoke)))
     monkeypatch.setattr(telegram_handler, "send_telegram_notification", send)
     body = {"message": {"text": "/check", "chat": {"id": 42}, "from": {"id": 42}}}
+    headers = {"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"}
     with caplog.at_level(logging.DEBUG, logger=telegram_handler.__name__):
-        result = telegram_handler.lambda_handler({"body": json.dumps(body)}, None)
+        result = telegram_handler.lambda_handler({"body": json.dumps(body), "headers": headers}, None)
 
     assert result == {"statusCode": 200, "body": "OK"}
     load.assert_called_once_with("test-bucket", 42)

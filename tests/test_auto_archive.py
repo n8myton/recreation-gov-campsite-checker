@@ -332,10 +332,19 @@ def test_archived_command_truncates_whole_entries_and_counts_remaining(monkeypat
 
 
 def telegram_event(command):
-    return {"body": json.dumps({"message": {"chat": {"id": 123}, "from": {"id": 42}, "text": command}})}
+    return {
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+        "body": json.dumps({"message": {"chat": {"id": 123}, "from": {"id": 42}, "text": command}}),
+    }
 
 
-def test_telegram_handler_routes_archived_command(monkeypatch):
+@pytest.fixture
+def telegram_auth(monkeypatch):
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "42")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret")
+
+
+def test_telegram_handler_routes_archived_command(monkeypatch, telegram_auth):
     monkeypatch.setenv("CONFIG_BUCKET", "config-bucket")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     archived = Mock()
@@ -346,7 +355,7 @@ def test_telegram_handler_routes_archived_command(monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["/start", "/help", "/unknown"])
-def test_telegram_help_lists_archived_command(monkeypatch, command):
+def test_telegram_help_lists_archived_command(monkeypatch, telegram_auth, command):
     monkeypatch.setenv("CONFIG_BUCKET", "config-bucket")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     send = Mock()
