@@ -20,15 +20,16 @@ try:
 except ImportError:
     pass
 
-def send_telegram_notification(chat_id, text, bot_token, reply_markup=None):
+def send_telegram_notification(chat_id, text, bot_token, reply_markup=None, *, parse_mode="Markdown"):
     """Send a message via Telegram Bot API"""
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     
     data = {
         "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "Markdown"
+        "text": text
     }
+    if parse_mode:
+        data["parse_mode"] = parse_mode
     
     if reply_markup:
         data["reply_markup"] = json.dumps(reply_markup)
@@ -61,7 +62,8 @@ def load_user_config(bucket_name, user_id):
                 "only_notify_on_availability": True,
                 "include_search_name_in_notification": True
             },
-            "searches": []
+            "searches": [],
+            "archived_searches": []
         }
         save_user_config(bucket_name, user_id, default_config)
         return default_config
@@ -133,6 +135,7 @@ I'll help you monitor recreation.gov campsites and notify you when sites become 
 *Available Commands:*
 • `/add` - Add a new campsite search
 • `/list` - Show your active searches
+• `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search
 • `/delete <name>` - Remove a search
 • `/deleteall` - Remove all searches (reset)
@@ -385,6 +388,39 @@ Use `/add` to create your first search and start monitoring campsites. 🏕️""
     
     return send_telegram_notification(chat_id, "\n".join(message_parts), bot_token)
 
+def handle_archived_command(chat_id, bot_token, bucket_name, user_id):
+    """Handle /archived command."""
+    config = load_user_config(bucket_name, user_id)
+    if not config:
+        return send_telegram_notification(chat_id, "❌ Error loading your configuration", bot_token)
+
+    searches = config.get("archived_searches", [])
+    if not searches:
+        return send_telegram_notification(
+            chat_id, "📦 You don't have any archived searches yet. Expired searches will appear here automatically.", bot_token
+        )
+
+    message = "📦 Your Archived Searches"
+    footer = f"\n\n... and {len(searches)} more archived search(es)"
+    for i, search in enumerate(searches, 1):
+        name = search.get("name", "Unnamed Search")
+        start_date = search.get("start_date", "Unknown")
+        end_date = search.get("end_date", "Unknown")
+        parks_text = ", ".join(map(str, search.get("parks", [])))
+        entry = f"{i}. {name}\n📅 {start_date} to {end_date}\n🏕️ Parks: {parks_text}"
+        if search.get("archived_at"):
+            archived_date = search["archived_at"].split("T", 1)[0]
+            entry += f"\n📦 Archived on: {archived_date}"
+        remaining = len(searches) - i
+        next_footer = f"\n\n... and {remaining} more archived search(es)" if remaining else ""
+        candidate = f"{message}\n\n{entry}"
+        if len(candidate) + len(next_footer) > 4000:
+            break
+        message = candidate
+        footer = next_footer
+
+    return send_telegram_notification(chat_id, message + footer, bot_token, parse_mode=None)
+
 def handle_toggle_command(chat_id, message_text, bot_token, bucket_name, user_id):
     """Handle /toggle command"""
     parts = message_text.split(maxsplit=1)
@@ -622,6 +658,8 @@ def telegram_bot_handler(event, context):
             handle_add_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/list'):
             handle_list_command(chat_id, bot_token, bucket_name, user_id)
+        elif text.startswith('/archived'):
+            handle_archived_command(chat_id, bot_token, bucket_name, user_id)
         elif text.startswith('/toggle'):
             handle_toggle_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/deleteall'):
@@ -639,6 +677,7 @@ def telegram_bot_handler(event, context):
 *Available Commands:*
 • `/add` - Add a new campsite search
 • `/list` - Show your active searches  
+• `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search
 • `/delete <name>` - Remove a search
 • `/deleteall` - Remove all searches (reset)

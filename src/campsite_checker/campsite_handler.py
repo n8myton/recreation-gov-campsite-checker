@@ -10,7 +10,8 @@ import urllib.request
 import urllib.parse
 import os
 import boto3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from html import escape
 import re
 
 # Load environment variables when running locally (only import dotenv if available)
@@ -230,6 +231,42 @@ def update_search_availability_state(bucket_name, user_id, search_name, new_stat
             break
     
     return save_user_config(bucket_name, user_id, config)
+
+def is_search_expired(search_config, reference_date=None):
+    """Return whether the search's checkout date has passed."""
+    try:
+        end_date = datetime.strptime(search_config.get('end_date'), '%Y-%m-%d').date()
+    except (TypeError, ValueError):
+        return False
+
+    if isinstance(reference_date, datetime):
+        today = reference_date.date()
+    elif isinstance(reference_date, date):
+        today = reference_date
+    else:
+        today = datetime.now().date()
+    return end_date < today
+
+def archive_expired_searches(user_config, reference_date=None):
+    """Move expired searches out of the active list."""
+    active_searches = []
+    expired_searches = []
+    for search in user_config.get('searches', []):
+        if is_search_expired(search, reference_date):
+            expired_searches.append(search)
+        else:
+            active_searches.append(search)
+
+    if not expired_searches:
+        return []
+
+    archived_at = datetime.now().isoformat()
+    for search in expired_searches:
+        search['enabled'] = False
+        search['archived_at'] = archived_at
+    user_config['searches'] = active_searches
+    user_config.setdefault('archived_searches', []).extend(expired_searches)
+    return expired_searches
 
 def process_search(search_config):
     """Process a single search configuration"""
@@ -531,6 +568,16 @@ def send_telegram_notification(bot_token, chat_id, message):
             print(f"Failed to send Telegram message (both HTML and plain): {fallback_error}")
             return None
 
+def notify_archived_searches(bot_token, chat_id, archived):
+    details = "\n".join(
+        escape(f"• {search.get('name', 'Unnamed Search')}: "
+               f"{search.get('start_date', 'Unknown')} to {search['end_date']}")
+        for search in archived
+    )
+    message = f"📦 <b>Auto-archived expired searches</b>\n\n{details}\n\nUse /archived to view them."
+    result = send_telegram_notification(bot_token, chat_id, message)
+    return bool(result and result.get('ok'))
+
 def handle_manual_check(event, context):
     """Handle manual check requests from Telegram bot"""
     try:
@@ -561,9 +608,18 @@ def handle_manual_check(event, context):
                 "body": json.dumps({"error": "No searches found"})
             }
         
+        archived = archive_expired_searches(user_config)
+        archive_saved = bool(archived and save_user_config(bucket_name, user_id, user_config))
+        if archived:
+            if archive_saved:
+                if bot_token and chat_id:
+                    notify_archived_searches(bot_token, chat_id, archived)
+            elif bot_token and chat_id:
+                send_telegram_notification(bot_token, chat_id, "⚠️ Couldn't save the expired searches to your archive.")
+
         # Extract searches from user config
         user_searches = user_config.get('searches', [])
-        if not user_searches:
+        if not user_searches and not archive_saved:
             error_msg = "❌ No searches configured for your account"
             if bot_token and chat_id:
                 send_telegram_notification(bot_token, chat_id, error_msg)
@@ -574,7 +630,7 @@ def handle_manual_check(event, context):
         
         # Filter enabled searches
         enabled_searches = [s for s in user_searches if s.get('enabled', True)]
-        if not enabled_searches:
+        if not enabled_searches and not archive_saved:
             error_msg = "❌ No enabled searches found"
             if bot_token and chat_id:
                 send_telegram_notification(bot_token, chat_id, error_msg)
@@ -645,8 +701,10 @@ def handle_manual_check(event, context):
         errors = len([r for r in results if r.get('error')])
         if availabilities_found > 0:
             summary = f"✅ <b>Manual Check Complete!</b>\n\n🎉 Found availability in {availabilities_found} of {len(enabled_searches)} searches!\n\nDetailed results were sent above. 🏕️"
-        else:
+        elif enabled_searches:
             summary = f"✅ <b>Manual Check Complete!</b>\n\n❌ No availability found in {len(enabled_searches)} search(es).\n\nI'll keep monitoring automatically every minute. 🔍"
+        else:
+            summary = "✅ <b>Manual Check Complete!</b>\n\nNo enabled searches remain to check."
         
         if errors > 0:
             summary += f"\n\n⚠️ {errors} search(es) had errors - check your search criteria."
@@ -710,6 +768,7 @@ def campsite_checker_handler(event, context):
         results = []
         notifications_sent = 0
         total_searches = 0
+        archived_count = 0
         
         # Load all user configurations
         print("Running multi-user campsite monitoring")
@@ -722,6 +781,7 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({
                     "message": "No users with active searches",
                     "total_searches": 0,
+                    "archived_searches": 0,
                     "availabilities_found": 0,
                     "notifications_sent": 0,
                     "users_processed": 0
@@ -730,6 +790,16 @@ def campsite_checker_handler(event, context):
         
         for user_config in user_configs:
             user_id = user_config.get('_user_id', 'unknown')
+            archived = archive_expired_searches(user_config)
+            if archived:
+                config_to_save = {k: v for k, v in user_config.items() if k != '_user_id'}
+                if save_user_config(bucket_name, user_id, config_to_save):
+                    archived_count += len(archived)
+                    notification_settings = user_config.get('notification_settings', {})
+                    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+                    if bot_token and notification_settings.get('telegram_enabled', True):
+                        notifications_sent += notify_archived_searches(bot_token, user_id, archived)
+
             user_searches = user_config.get('searches', [])
             print(f"Processing {len(user_searches)} searches for user {user_id}")
             
@@ -760,6 +830,7 @@ def campsite_checker_handler(event, context):
                 "message": "Campsite monitoring completed",
                 "mode": "multi-user",
                 "total_searches": total_searches,
+                "archived_searches": archived_count,
                 "availabilities_found": availabilities_found,
                 "notifications_sent": notifications_sent,
                 "users_processed": users_processed,
