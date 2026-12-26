@@ -345,6 +345,8 @@ def test_invalid_json_and_storage_errors(app, valid_search):
 def webhook(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
     monkeypatch.setenv("CONFIG_BUCKET", "bucket")
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", str(USER["id"]))
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "test-webhook-secret")
     monkeypatch.delenv("MINI_APP_URL", raising=False)
     send = Mock()
     menu = Mock()
@@ -357,7 +359,8 @@ def webhook(monkeypatch):
 def test_webhook_opens_mini_app(webhook, command):
     send, menu = webhook
     event = {
-        "httpMethod": "POST", "headers": {"Host": "api.example.com"}, "requestContext": {"stage": "prod"},
+        "httpMethod": "POST", "requestContext": {"stage": "prod"},
+        "headers": {"Host": "api.example.com", "X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
         "body": json.dumps({"message": {"from": {"id": 123}, "chat": {"id": 123}, "text": command}}),
     }
     assert telegram_handler.telegram_bot_handler(event, None)["statusCode"] == 200
@@ -370,9 +373,11 @@ def test_webhook_opens_mini_app(webhook, command):
 def test_no_web_app_button_in_group(webhook, monkeypatch):
     send, menu = webhook
     monkeypatch.setenv("MINI_APP_URL", "https://example.com/app")
-    event = {"httpMethod": "POST", "body": json.dumps({
-        "message": {"from": {"id": 123}, "chat": {"id": -321}, "text": "/start"},
-    })}
+    event = {
+        "httpMethod": "POST",
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+        "body": json.dumps({"message": {"from": {"id": 123}, "chat": {"id": -321}, "text": "/start"}}),
+    }
     assert telegram_handler.telegram_bot_handler(event, None)["statusCode"] == 200
     assert len(send.call_args.args) == 3
     menu.assert_not_called()
@@ -395,3 +400,17 @@ def test_url_override_and_default_stage(webhook, monkeypatch):
 def test_webhook_lambda_dispatches_mini_app(webhook, event, status):
     assert telegram_handler.telegram_bot_handler(event, None)["statusCode"] == status
     webhook[0].assert_not_called()
+
+
+def test_authenticated_browser_post_without_webhook_secret(webhook, monkeypatch):
+    monkeypatch.delenv("TELEGRAM_WEBHOOK_SECRET")
+    check = Mock()
+    monkeypatch.setattr(telegram_handler, "handle_manual_check_request", check)
+    response = telegram_handler.lambda_handler({
+        "httpMethod": "POST",
+        "queryStringParameters": {"api": "check"},
+        "headers": {"X-Telegram-Init-Data": signed_data()},
+    }, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"ok": True}
+    check.assert_called_once_with(USER["id"], TOKEN, "bucket", USER["id"])

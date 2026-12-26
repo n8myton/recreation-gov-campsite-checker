@@ -61,11 +61,18 @@ sample searches and edits in memory. It does not send alerts.
 
 ### Configure Telegram Webhook
 
+Generate a random secret, for example with `openssl rand -hex 32`. Telegram
+allows 1–256 characters from `[A-Za-z0-9_-]`. Keep it private and use the same
+value for `secret_token` below and for `TELEGRAM_WEBHOOK_SECRET` in Step 3.
+API Gateway must forward the `X-Telegram-Bot-Api-Secret-Token` request header
+to the Lambda event. The bot returns HTTP 403 if the header is missing or
+doesn't match, or if the Lambda secret is unset.
+
 ```bash
-# Replace YOUR_BOT_TOKEN and YOUR_API_GATEWAY_URL
+# Replace YOUR_BOT_TOKEN, YOUR_API_GATEWAY_URL, and YOUR_RANDOM_WEBHOOK_SECRET
 curl -X POST "https://api.telegram.org/botYOUR_BOT_TOKEN/setWebhook" \
   -H "Content-Type: application/json" \
-  -d '{"url": "https://YOUR_API_GATEWAY_URL"}'
+  -d '{"url": "https://YOUR_API_GATEWAY_URL", "secret_token": "YOUR_RANDOM_WEBHOOK_SECRET"}'
 ```
 
 ### Verify Webhook
@@ -97,7 +104,8 @@ aws lambda update-function-configuration \
   --environment Variables='{
     "TELEGRAM_BOT_TOKEN":"YOUR_BOT_TOKEN",
     "CONFIG_BUCKET":"your-s3-bucket-name",
-    "ALLOWED_TELEGRAM_USER_IDS":"YOUR_NUMERIC_TELEGRAM_USER_ID"
+    "ALLOWED_TELEGRAM_USER_IDS":"YOUR_NUMERIC_TELEGRAM_USER_ID",
+    "TELEGRAM_WEBHOOK_SECRET":"YOUR_RANDOM_WEBHOOK_SECRET"
   }'
 
 # For Campsite Checker Lambda
@@ -110,6 +118,10 @@ aws lambda update-function-configuration \
 ```
 
 ## ✅ Step 4: Test Your Bot
+
+For direct Lambda tests using the sample events in `test-events/`, add a
+`headers` object with `X-Telegram-Bot-Api-Secret-Token` set to the configured
+secret. Don't save a real secret in the sample files.
 
 1. **Find your bot** on Telegram (search for the username you created)
 2. **Send `/start`** - you should get a welcome message

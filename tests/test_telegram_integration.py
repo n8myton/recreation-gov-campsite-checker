@@ -103,6 +103,7 @@ def create_mock_s3_client(storage):
 def simulate_telegram_webhook(command, user_id="123456789", chat_id="123456789"):
     """Simulate a Telegram webhook call"""
     return {
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
         "body": json.dumps({
             "message": {
                 "message_id": 1,
@@ -124,7 +125,12 @@ def simulate_telegram_webhook(command, user_id="123456789", chat_id="123456789")
         })
     }
 
-@patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "CONFIG_BUCKET": "test-bucket"})
+@patch.dict(os.environ, {
+    "TELEGRAM_BOT_TOKEN": "test-token",
+    "CONFIG_BUCKET": "test-bucket",
+    "ALLOWED_TELEGRAM_USER_IDS": "123456789",
+    "TELEGRAM_WEBHOOK_SECRET": "test-webhook-secret",
+})
 def test_telegram_integration():
     """Test webhook dispatch, config persistence, and the outgoing Telegram requests."""
     start = date.today() + timedelta(days=7)

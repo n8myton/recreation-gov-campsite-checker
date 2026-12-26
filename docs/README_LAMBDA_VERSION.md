@@ -363,6 +363,7 @@ Recreation.gov API temporarily unavailable
 #### Telegram Bot Lambda  
 - `CONFIG_BUCKET`: S3 bucket for storing user configurations
 - `TELEGRAM_BOT_TOKEN`: Bot token for processing commands
+- `TELEGRAM_WEBHOOK_SECRET`: Required shared secret for verifying Telegram webhook requests
 
 ### System Configuration Management
 
@@ -373,12 +374,8 @@ EventBridge rules control when Campsite Checker Lambda runs:
 - `cron(0 8,20 * * ? *)` - 8am and 8pm daily
 
 #### Telegram Webhook Setup
-Configure Telegram webhook to point to your Telegram Bot Lambda:
-```bash
-curl -X POST "https://api.telegram.org/bot{BOT_TOKEN}/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://your-api-gateway-url.amazonaws.com/telegram-webhook"}'
-```
+Follow [Configure Telegram Webhook](TELEGRAM_BOT_SETUP.md#configure-telegram-webhook)
+to register your webhook with its required secret token.
 
 ## 🔍 Monitoring & Debugging
 

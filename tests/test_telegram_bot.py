@@ -19,6 +19,7 @@ TEST_CHAT_ID = "123456789"
 def create_test_event(command, user_id=TEST_USER_ID, chat_id=TEST_CHAT_ID):
     """Create a test Telegram webhook event"""
     return {
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
         "body": json.dumps({
             "message": {
                 "message_id": 1,
@@ -40,7 +41,12 @@ def create_test_event(command, user_id=TEST_USER_ID, chat_id=TEST_CHAT_ID):
         })
     }
 
-@patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "CONFIG_BUCKET": "test-bucket"})
+@patch.dict(os.environ, {
+    "TELEGRAM_BOT_TOKEN": "test-token",
+    "CONFIG_BUCKET": "test-bucket",
+    "ALLOWED_TELEGRAM_USER_IDS": TEST_USER_ID,
+    "TELEGRAM_WEBHOOK_SECRET": "test-webhook-secret",
+})
 def test_bot_commands():
     """Test webhook dispatch without using Telegram or S3."""
     start = date.today() + timedelta(days=7)
