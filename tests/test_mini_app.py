@@ -192,6 +192,29 @@ def test_search_accepts_parks_nights_weekends_and_base64_body(app, valid_search)
     assert request("POST", "check")["statusCode"] == 200
 
 
+@pytest.mark.parametrize(("extra", "duration", "expected"), [
+    ({}, 3, 2), ({"nights": ""}, 3, 2), ({"nights": None}, 3, 2), ({}, 1, 1),
+])
+def test_weekend_search_defaults_to_at_most_two_nights(app, valid_search, extra, duration, expected):
+    request, *_ = app
+    end = date.fromisoformat(valid_search["start_date"]) + timedelta(days=duration)
+    response = request("POST", "searches", {
+        **valid_search, "end_date": end.isoformat(), "weekends_only": True, **extra,
+    })
+    assert response["statusCode"] == 201
+    assert json.loads(response["body"])["search"]["nights"] == expected
+
+
+def test_weekend_search_rejects_more_than_two_nights(app, valid_search):
+    request, _, save, *_ = app
+    response = request("POST", "searches", {**valid_search, "weekends_only": True, "nights": 3})
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {
+        "error": "Weekends-only searches support at most 2 consecutive nights.",
+    }
+    save.assert_not_called()
+
+
 @pytest.mark.parametrize(("key", "value"), [
     ("name", " "), ("name", 7), ("start_date", "2000-01-01"), ("start_date", "20270101"),
     ("start_date", "2027-02-30"), ("end_date", "2000-01-01"),

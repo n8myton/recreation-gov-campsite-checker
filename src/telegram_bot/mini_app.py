@@ -177,12 +177,18 @@ def new_search(data, name):
     park_ids = [campground_id(park) for park in parks]
     if not all(park_ids):
         raise ValueError("Use numeric park IDs or Recreation.gov campground URLs.")
-    nights = data.get("nights", days)
-    if type(nights) is not int or not 1 <= nights <= days:
-        raise ValueError(f"Consecutive nights must be between 1 and {days}.")
     weekends_only = data.get("weekends_only", False)
     if type(weekends_only) is not bool:
         raise ValueError("Weekends only must be true or false.")
+    nights = data.get("nights")
+    if weekends_only and (nights is None or nights == ""):
+        nights = min(2, days)
+    elif "nights" not in data:
+        nights = days
+    if weekends_only and type(nights) is int and nights > 2:
+        raise ValueError("Weekends-only searches support at most 2 consecutive nights.")
+    if type(nights) is not int or not 1 <= nights <= days:
+        raise ValueError(f"Consecutive nights must be between 1 and {days}.")
     return {
         "name": name,
         "enabled": True,
