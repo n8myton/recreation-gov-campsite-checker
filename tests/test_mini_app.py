@@ -304,6 +304,23 @@ def test_weekend_search_rejects_more_than_two_nights(app, valid_search):
     save.assert_not_called()
 
 
+def test_permit_dates_cannot_end_before_today_utc(app, valid_search, monkeypatch):
+    request, _, save, *_ = app
+    now = datetime(2027, 1, 2, 0, 30, tzinfo=timezone.utc)
+    frozen_datetime = Mock(wraps=datetime)
+    frozen_datetime.now.side_effect = lambda tz=None: now.astimezone(tz)
+    monkeypatch.setattr(mini_app, "datetime", frozen_datetime)
+    yesterday = (now.date() - timedelta(days=1)).isoformat()
+    permit = {
+        **valid_search, "search_type": "permit", "permit_id": "233262", "start_date": yesterday,
+    }
+    rejected = request("POST", "searches", {**permit, "end_date": yesterday})
+    assert rejected["statusCode"] == 400
+    assert json.loads(rejected["body"]) == {"error": "End date cannot be in the past."}
+    save.assert_not_called()
+    assert request("POST", "searches", {**permit, "end_date": now.date().isoformat()})["statusCode"] == 201
+
+
 def test_check_in_allows_one_day_timezone_buffer(app, valid_search, monkeypatch):
     request, *_ = app
     now = datetime(2027, 1, 2, 0, 30, tzinfo=timezone.utc)

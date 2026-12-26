@@ -181,11 +181,14 @@ def new_search(data, name):
         start, end = map(date.fromisoformat, dates)
     except ValueError as error:
         raise ValueError("Enter valid check-in and check-out dates.") from error
-    if start < datetime.now(timezone.utc).date() - timedelta(days=1):
+    today = datetime.now(timezone.utc).date()
+    if start < today - timedelta(days=1):
         raise ValueError("Check-in cannot be in the past.")
     days = (end - start).days
     if is_permit and days < 0:
         raise ValueError("End date must be on or after start date.")
+    if is_permit and end < today:
+        raise ValueError("End date cannot be in the past.")
     if not is_permit and days <= 0:
         raise ValueError("Check-out must be after check-in.")
 
