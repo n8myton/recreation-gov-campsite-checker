@@ -6,7 +6,11 @@ Run this to test bot commands without deploying to AWS
 
 import json
 import os
-from telegram_bot_handler import lambda_handler, handle_start_command, handle_add_command, handle_list_command
+from datetime import date, timedelta
+from unittest.mock import patch
+
+from campsite_handler import lambda_handler as campsite_handler
+from telegram_handler import lambda_handler
 
 # Mock data for testing
 TEST_USER_ID = "123456789"
@@ -36,64 +40,35 @@ def create_test_event(command, user_id=TEST_USER_ID, chat_id=TEST_CHAT_ID):
         })
     }
 
+@patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token", "CONFIG_BUCKET": "test-bucket"})
 def test_bot_commands():
-    """Test various bot commands locally"""
-    
-    # Set up environment variables for testing
-    os.environ['TELEGRAM_BOT_TOKEN'] = 'test_token_123'
-    os.environ['CONFIG_BUCKET'] = 'test-bucket'
-    
-    print("🧪 Testing Telegram Bot Commands Locally\n")
-    
-    # Test /start command
-    print("1. Testing /start command:")
-    event = create_test_event("/start")
-    try:
-        response = lambda_handler(event, None)
-        print(f"   Status: {response['statusCode']}")
-        print(f"   Response: {response['body']}\n")
-    except Exception as e:
-        print(f"   Error: {e}\n")
-    
-    # Test /add command with proper format
-    print("2. Testing /add command:")
-    event = create_test_event('/add "Test Search" 2025-07-04 2025-07-06 232448')
-    try:
-        response = lambda_handler(event, None)
-        print(f"   Status: {response['statusCode']}")
-        print(f"   Response: {response['body']}\n")
-    except Exception as e:
-        print(f"   Error: {e}\n")
-    
-    # Test /add command with invalid format
-    print("3. Testing /add command (invalid format):")
-    event = create_test_event('/add incomplete')
-    try:
-        response = lambda_handler(event, None)
-        print(f"   Status: {response['statusCode']}")
-        print(f"   Response: {response['body']}\n")
-    except Exception as e:
-        print(f"   Error: {e}\n")
-    
-    # Test /list command
-    print("4. Testing /list command:")
-    event = create_test_event("/list")
-    try:
-        response = lambda_handler(event, None)
-        print(f"   Status: {response['statusCode']}")
-        print(f"   Response: {response['body']}\n")
-    except Exception as e:
-        print(f"   Error: {e}\n")
-    
-    # Test unknown command
-    print("5. Testing unknown command:")
-    event = create_test_event("/unknown")
-    try:
-        response = lambda_handler(event, None)
-        print(f"   Status: {response['statusCode']}")
-        print(f"   Response: {response['body']}\n")
-    except Exception as e:
-        print(f"   Error: {e}\n")
+    """Test webhook dispatch without using Telegram or S3."""
+    start = date.today() + timedelta(days=7)
+    end = start + timedelta(days=2)
+    config = {"searches": []}
+    commands = [
+        ("/start", "Welcome to Campsite Bot"),
+        ("/list", "You don't have any campsite searches yet"),
+        (f'/add "Test Search" {start} {end} 232448', 'Added "Test Search"'),
+        ("/add incomplete", "Add New Search"),
+        ("/list", "Test Search"),
+        ("/unknown", "Unknown Command"),
+    ]
+
+    with patch("telegram_handler.load_user_config", return_value=config), \
+         patch("telegram_handler.save_user_config", return_value=True) as save_config, \
+         patch("telegram_handler.send_telegram_notification") as send_message:
+        for command, expected_message in commands:
+            send_message.reset_mock()
+            response = lambda_handler(create_test_event(command), None)
+            assert response == {"statusCode": 200, "body": "OK"}
+            send_message.assert_called_once()
+            chat_id, message, token = send_message.call_args.args
+            assert chat_id == int(TEST_CHAT_ID)
+            assert expected_message in message
+            assert token == "test-token"
+
+    save_config.assert_called_once_with("test-bucket", int(TEST_USER_ID), config)
 
 def create_sample_user_config():
     """Create a sample user configuration for testing"""
@@ -136,45 +111,24 @@ def create_sample_user_config():
         ]
     }
 
+@patch.dict(os.environ, {"CONFIG_BUCKET": "test-bucket"})
 def test_multi_user_lambda():
-    """Test the multi-user lambda function"""
-    print("🧪 Testing Multi-User Lambda Function\n")
-    
-    # Import the multi-user lambda
-    try:
-        from lambda_function_multiuser import lambda_handler as multiuser_handler
-        
-        # Test multi-user mode
-        print("1. Testing multi-user mode:")
-        event = {
-            "multi_user_mode": True,
-            "config_bucket": "test-bucket"
-        }
-        
-        try:
-            response = multiuser_handler(event, None)
-            print(f"   Status: {response['statusCode']}")
-            print(f"   Body: {json.dumps(json.loads(response['body']), indent=2)}\n")
-        except Exception as e:
-            print(f"   Error: {e}\n")
-        
-        # Test legacy mode
-        print("2. Testing legacy mode:")
-        event = {
-            "multi_user_mode": False,
-            "config_bucket": "test-bucket",
-            "config_key": "campsite_searches.json"
-        }
-        
-        try:
-            response = multiuser_handler(event, None)
-            print(f"   Status: {response['statusCode']}")
-            print(f"   Body: {json.dumps(json.loads(response['body']), indent=2)}\n")
-        except Exception as e:
-            print(f"   Error: {e}\n")
-            
-    except ImportError as e:
-        print(f"Error importing multi-user lambda: {e}")
+    """The current scheduled handler reports an empty search queue when S3 has no users."""
+    with patch("campsite_handler.boto3.client") as client:
+        list_objects = client.return_value.list_objects_v2
+        list_objects.return_value = {}
+        response = campsite_handler({}, None)
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["total_searches"] == 0
+    list_objects.assert_called_once_with(Bucket="test-bucket", Prefix="users/telegram_")
+
+
+def test_bot_missing_token(monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    response = lambda_handler(create_test_event("/start"), None)
+    assert response["statusCode"] == 500
+    assert json.loads(response["body"]) == {"error": "TELEGRAM_BOT_TOKEN not set"}
 
 def print_sample_user_config():
     """Print a sample user configuration"""
@@ -189,8 +143,8 @@ def print_deployment_checklist():
     checklist = [
         "1. Create Telegram bot with @BotFather",
         "2. Save bot token securely",
-        "3. Deploy telegram_bot_handler.py as Lambda function",
-        "4. Deploy lambda_function_multiuser.py as updated main function", 
+        "3. Deploy telegram_handler.py as Lambda function",
+        "4. Deploy campsite_handler.py as updated main function",
         "5. Set up API Gateway webhook for Telegram",
         "6. Configure environment variables (TELEGRAM_BOT_TOKEN, CONFIG_BUCKET)",
         "7. Update IAM permissions for S3 access",

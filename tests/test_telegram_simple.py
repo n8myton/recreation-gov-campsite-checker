@@ -6,19 +6,13 @@ Tests core functionality with your actual bot token
 
 import json
 import os
-import tempfile
 import urllib.request
 import urllib.parse
-from datetime import datetime
+from unittest.mock import patch
 
-# Load environment variables
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    print("⚠️  dotenv not available, make sure TELEGRAM_BOT_TOKEN is set in environment")
+from telegram_handler import parse_park_input
 
-def test_telegram_api_directly():
+def check_telegram_api_directly():
     """Test sending a message directly via Telegram API"""
     print("🧪 TESTING DIRECT TELEGRAM API")
     print("=" * 40)
@@ -49,121 +43,27 @@ def test_telegram_api_directly():
     # Test sending a message (you'll need to provide a chat_id)
     print("\n📱 To test sending messages, you need a chat_id.")
     print("   1. Message your bot on Telegram")
-    print("   2. Visit: https://api.telegram.org/bot{}/getUpdates".format(bot_token))
+    print("   2. Use Telegram's getUpdates API to fetch your latest messages")
     print("   3. Look for your chat_id in the response")
     print("   4. Or just run the interactive test below with a dummy chat_id")
     
     return True
 
-def test_bot_logic_with_mocks():
-    """Test bot logic with mocked services but real API calls"""
-    print("\n🧪 TESTING BOT LOGIC")
-    print("=" * 40)
-    
-    # Create temporary storage
-    temp_dir = tempfile.mkdtemp(prefix="campsite_test_")
-    print(f"📁 Using temp storage: {temp_dir}")
-    
-    # Mock S3 functions but keep real Telegram API
-    def mock_load_user_config(bucket_name, user_id):
-        config_path = os.path.join(temp_dir, f"user_{user_id}.json")
-        if os.path.exists(config_path):
-            with open(config_path, 'r') as f:
-                return json.load(f)
-        
-        # Create default config
-        default_config = {
-            "version": "1.0",
-            "user_id": str(user_id),
-            "notification_settings": {
-                "telegram_enabled": True,
-                "pushover_enabled": False,
-            },
-            "searches": []
-        }
-        
-        # Save default config
-        with open(config_path, 'w') as f:
-            json.dump(default_config, f, indent=2)
-        
-        return default_config
-    
-    def mock_save_user_config(bucket_name, user_id, config):
-        config_path = os.path.join(temp_dir, f"user_{user_id}.json")
-        try:
-            with open(config_path, 'w') as f:
-                json.dump(config, f, indent=2)
-            return True
-        except Exception as e:
-            print(f"Error saving: {e}")
-            return False
-    
-    # Test the individual command handlers
-    from telegram_bot_handler import (
-        handle_start_command, handle_add_command, handle_list_command,
-        parse_park_input
-    )
-    
-    # Patch the functions
-    import telegram_bot_handler
-    original_load = telegram_bot_handler.load_user_config
-    original_save = telegram_bot_handler.save_user_config
-    
-    telegram_bot_handler.load_user_config = mock_load_user_config
-    telegram_bot_handler.save_user_config = mock_save_user_config
-    
-    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-    test_chat_id = "123456789"  # This won't actually send since it's invalid
-    test_user_id = "123456789"
-    test_bucket = "test-bucket"
-    
-    try:
-        print("\n1. Testing command handlers:")
-        
-        # Test park parsing
-        print("   📍 Park parsing:")
-        tests = [
-            ("232448", "Direct ID"),
-            ("yosemite valley", "Park name"),
-            ("https://www.recreation.gov/camping/campgrounds/232448", "URL")
-        ]
-        
-        for park_input, desc in tests:
-            result = parse_park_input(park_input)
-            print(f"      ✅ {desc}: {park_input} → {result}")
-        
-        # Test config management  
-        print("\n   💾 Configuration:")
-        config = mock_load_user_config(test_bucket, test_user_id)
-        print(f"      ✅ Load user config: {len(config.get('searches', []))} searches")
-        
-        # Add a test search
-        config['searches'].append({
-            "name": "Test Search",
-            "enabled": True,
-            "parks": ["232448"],
-            "start_date": "2025-12-15",
-            "end_date": "2025-12-17",
-            "nights": 2
-        })
-        
-        save_result = mock_save_user_config(test_bucket, test_user_id, config)
-        print(f"      ✅ Save user config: {save_result}")
-        
-        # Reload to verify
-        reloaded = mock_load_user_config(test_bucket, test_user_id)
-        print(f"      ✅ Reload verification: {len(reloaded.get('searches', []))} searches")
-        
-        print("\n   🎯 Core bot logic is working perfectly!")
-        
-    except Exception as e:
-        print(f"   ❌ Error testing bot logic: {e}")
-    finally:
-        # Restore original functions
-        telegram_bot_handler.load_user_config = original_load
-        telegram_bot_handler.save_user_config = original_save
-    
-    return True
+def test_telegram_api_directly(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    with patch("urllib.request.urlopen") as urlopen:
+        urlopen.return_value.__enter__.return_value.read.return_value = (
+            b'{"ok": true, "result": {"username": "test_bot", "id": 1}}'
+        )
+        assert check_telegram_api_directly()
+
+    urlopen.assert_called_once_with("https://api.telegram.org/bottest-token/getMe")
+
+
+def test_parse_park_input():
+    assert parse_park_input("232448") == "232448"
+    assert parse_park_input("yosemite valley") is None
+    assert parse_park_input("https://www.recreation.gov/camping/campgrounds/232448") == "232448"
 
 def create_simple_telegram_test():
     """Create a simple way to test Telegram messages"""
@@ -217,13 +117,19 @@ def create_simple_telegram_test():
         print(f"❌ Error in manual test: {e}")
 
 if __name__ == "__main__":
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+
     print("🤖 TELEGRAM BOT - SIMPLE INTEGRATION TEST")
     print("=" * 50)
     
     # Test basic API connectivity
-    if test_telegram_api_directly():
+    if check_telegram_api_directly():
         # Test core bot logic
-        test_bot_logic_with_mocks()
+        test_parse_park_input()
         
         # Offer simple message test
         create_simple_telegram_test()
