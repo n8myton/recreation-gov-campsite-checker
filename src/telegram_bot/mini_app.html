@@ -100,6 +100,10 @@
       <p id="date-summary" class="hint" aria-live="polite">Choose dates to see the number of nights.</p>
       <label>Consecutive nights <input id="nights" type="number" min="1" step="1" inputmode="numeric" placeholder="Entire date range"></label>
       <label class="checkbox"><input id="weekends" type="checkbox"> Weekends only</label>
+      <div>
+        <label class="checkbox"><input id="allow-mixed-sites" type="checkbox" aria-describedby="mixed-sites-hint"> Allow splitting across sites</label>
+        <p class="hint" id="mixed-sites-hint">Match trips using different campsites on different nights.</p>
+      </div>
       <label>Search name<input id="name" type="text" placeholder="e.g. Yosemite getaway" required></label>
       <p id="form-error" class="notice" role="alert" hidden></p>
       <button id="save" class="primary">Save Search</button>
@@ -204,8 +208,11 @@
       const badges = element('div', undefined, 'badges');
       if (search.nights) badges.append(element('span', search.nights + (search.nights === 1 ? ' night' : ' nights'), 'badge'));
       if (search.weekends_only) badges.append(element('span', 'Weekends only', 'badge'));
+      if (search.allow_mixed_sites) badges.append(element('span', 'Split sites', 'badge'));
       const actions = element('div', undefined, 'actions');
       actions.append(button(active ? 'Pause' : 'Enable', () => update('toggle', search.name)),
+        button(search.allow_mixed_sites ? 'Same site only' : 'Allow split sites',
+          () => update('toggle_mixed_sites', search.name)),
         button('Delete', () => {
           if (window.confirm('Delete “' + search.name + '”?')) update('delete', search.name);
         }));
@@ -329,6 +336,7 @@
       const response = await api('searches', {
         name: nameInput.value, park_id: parkId, start_date: start.value, end_date: end.value,
         weekends_only: get('weekends').checked,
+        allow_mixed_sites: get('allow-mixed-sites').checked,
         ...(nights.value ? { nights: Number(nights.value) } : {}),
       });
       searches = response.searches;

@@ -92,6 +92,8 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert html["headers"]["Content-Type"] == "text/html; charset=utf-8"
     assert "telegram-web-app.js" in html["body"]
     assert "My Searches" in html["body"]
+    assert 'id="allow-mixed-sites" type="checkbox"' in html["body"]
+    assert "Allow splitting across sites" in html["body"]
     preflight = request("OPTIONS", v2=True, path="/prod/api/searches", auth=False)
     assert preflight["statusCode"] == 204
     assert preflight["body"] == ""
@@ -156,6 +158,7 @@ def test_search_lifecycle(app, valid_search):
         "name": "Upper Pines", "enabled": True, "parks": ["232447"],
         "start_date": valid_search["start_date"], "end_date": valid_search["end_date"],
         "campsite_type": None, "campsite_ids": [], "nights": 3, "weekends_only": False,
+        "allow_mixed_sites": False,
         "priority": "normal", "created_at": search["created_at"], "last_availability_state": None,
     }
     assert storage == {"version": "1.0", "searches": [search]}
@@ -190,6 +193,29 @@ def test_toggle_and_delete_preserve_spacing_in_existing_names(app):
     assert json.loads(removed["body"])["searches"] == [plain]
     for action in ("toggle", "delete"):
         assert request("POST", action, {"name": " "})["statusCode"] == 400
+
+
+def test_create_search_with_mixed_sites_enabled(app, valid_search):
+    request, _, _, _, storage = app
+    response = request("POST", "searches", {**valid_search, "allow_mixed_sites": True})
+    assert response["statusCode"] == 201
+    assert json.loads(response["body"])["search"]["allow_mixed_sites"] is True
+    assert storage["searches"][0]["allow_mixed_sites"] is True
+
+
+def test_toggle_mixed_sites_on_existing_search_preserves_spacing(app):
+    request, _, _, _, storage = app
+    plain = {"name": "Upper Pines", "enabled": True}
+    spaced = {"name": " Upper Pines ", "enabled": False}
+    storage["searches"] = [plain, spaced]
+
+    enabled = request("POST", "toggle_mixed_sites", {"name": " upper pines "})
+    assert enabled["statusCode"] == 200
+    assert json.loads(enabled["body"])["searches"] == [plain, {**spaced, "allow_mixed_sites": True}]
+    disabled = request("POST", body={"name": " UPPER PINES "}, path="/prod/api/toggle_mixed_sites", v2=True)
+    assert disabled["statusCode"] == 200
+    assert json.loads(disabled["body"])["searches"] == [plain, {**spaced, "allow_mixed_sites": False}]
+    assert request("POST", "toggle_mixed_sites", {"name": "missing"})["statusCode"] == 404
 
 
 def test_search_accepts_parks_nights_weekends_and_base64_body(app, valid_search):
@@ -252,6 +278,7 @@ def test_check_in_allows_one_day_timezone_buffer(app, valid_search, monkeypatch)
     ("start_date", "2027-02-30"), ("end_date", "2000-01-01"),
     ("park_id", "https://fake.recreation.gov/camping/campgrounds/232447"), ("parks", []),
     ("nights", 0), ("nights", 4), ("nights", True), ("weekends_only", "false"),
+    ("allow_mixed_sites", "false"),
 ])
 def test_invalid_create_requests(app, valid_search, key, value):
     request, load, save, *_ = app
@@ -262,7 +289,7 @@ def test_invalid_create_requests(app, valid_search, key, value):
 
 @pytest.mark.parametrize(("method", "action"), [
     ("GET", "campgrounds"), ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"),
-    ("POST", "check"),
+    ("POST", "toggle_mixed_sites"), ("POST", "check"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app

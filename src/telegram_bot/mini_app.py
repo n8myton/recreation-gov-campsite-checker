@@ -180,6 +180,9 @@ def new_search(data, name):
     weekends_only = data.get("weekends_only", False)
     if type(weekends_only) is not bool:
         raise ValueError("Weekends only must be true or false.")
+    allow_mixed_sites = data.get("allow_mixed_sites", False)
+    if type(allow_mixed_sites) is not bool:
+        raise ValueError("Allow splitting across sites must be true or false.")
     nights = data.get("nights")
     if weekends_only and (nights is None or nights == ""):
         nights = min(2, days)
@@ -199,6 +202,7 @@ def new_search(data, name):
         "campsite_ids": [],
         "nights": nights,
         "weekends_only": weekends_only,
+        "allow_mixed_sites": allow_mixed_sites,
         "priority": "normal",
         "created_at": datetime.now().isoformat(),
         "last_availability_state": None,
@@ -221,6 +225,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "campgrounds": ("GET",),
         "searches": ("GET", "POST"),
         "toggle": ("POST",),
+        "toggle_mixed_sites": ("POST",),
         "delete": ("POST",),
         "check": ("POST",),
     }
@@ -289,6 +294,9 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         if action == "toggle":
             search = searches[index]
             searches[index] = {**search, "enabled": not search.get("enabled", True)}
+        elif action == "toggle_mixed_sites":
+            search = searches[index]
+            searches[index] = {**search, "allow_mixed_sites": not bool(search.get("allow_mixed_sites", False))}
         else:
             searches.pop(index)
 
