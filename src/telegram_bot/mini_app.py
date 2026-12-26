@@ -1,0 +1,307 @@
+"""Search manager for the Telegram Mini App."""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import pkgutil
+import re
+import time
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import parse_qsl, urlencode
+from urllib.request import Request, urlopen
+
+
+RECREATION_URL = "https://www.recreation.gov"
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Telegram-Init-Data",
+}
+
+
+def validate_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: int = 86400) -> dict:
+    if not init_data or not bot_token:
+        raise ValueError("Open the search manager in Telegram to continue.")
+    pairs = parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+    fields = dict(pairs)
+    received_hash = fields.pop("hash", "")
+    if len(fields) != len(pairs) - 1 or not re.fullmatch(r"[0-9a-f]{64}", received_hash):
+        raise ValueError("Invalid Telegram session.")
+
+    check_string = "\n".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    expected_hash = hmac.new(secret_key, check_string.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_hash, received_hash):
+        raise ValueError("Invalid Telegram session.")
+
+    try:
+        auth_date = int(fields["auth_date"])
+        user = json.loads(fields["user"])
+    except (KeyError, ValueError) as error:
+        raise ValueError("Invalid Telegram session.") from error
+    age = time.time() - auth_date
+    if not 0 <= age <= max_age_seconds:
+        raise ValueError("Telegram session expired or invalid. Reopen the search manager.")
+    if not isinstance(user, dict) or type(user.get("id")) is not int or user["id"] <= 0:
+        raise ValueError("Invalid Telegram user.")
+    return user
+
+
+def campground_id(value):
+    if type(value) is int:
+        value = str(value)
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+", value):
+        return value
+    match = re.fullmatch(
+        r"(?:https?://)?(?:www\.)?recreation\.gov/camping/campgrounds/([0-9]+)/?(?:[?#].*)?",
+        value, re.IGNORECASE,
+    )
+    return match[1] if match else None
+
+
+def search_campgrounds(query: str, limit: int = 15) -> list[dict]:
+    query = query.strip()
+    if not query or limit <= 0:
+        return []
+    direct_id = campground_id(query)
+    params = urlencode({
+        "q": direct_id or query,
+        "entity_type": "campground",
+        "fq": f"entity_id:{direct_id}" if direct_id else "entity_type:campground",
+        "size": limit,
+    })
+    request = Request(
+        f"{RECREATION_URL}/api/search?{params}",
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=8) as response:
+            rows = json.load(response)["results"]
+        if not isinstance(rows, list):
+            raise ValueError("Unexpected campground results")
+    except (OSError, ValueError, KeyError, TypeError):
+        if not direct_id:
+            raise
+        rows = []
+
+    results = []
+    for row in rows:
+        if row.get("entity_type") != "campground":
+            continue
+        park_id = campground_id(row.get("entity_id"))
+        if not park_id or (direct_id and park_id != direct_id):
+            continue
+        results.append({
+            "id": park_id,
+            "name": row["name"],
+            "parent_name": row.get("parent_name") or "",
+            "city": row.get("city") or "",
+            "state": row.get("state_code") or "",
+            "url": f"{RECREATION_URL}/camping/campgrounds/{park_id}",
+        })
+    if direct_id and not results:
+        results.append({
+            "id": direct_id,
+            "name": f"Campground #{direct_id}",
+            "parent_name": "",
+            "city": "",
+            "state": "",
+            "url": f"{RECREATION_URL}/camping/campgrounds/{direct_id}",
+        })
+    return results[:limit]
+
+
+def mini_app_route(event):
+    http = (event.get("requestContext") or {}).get("http") or {}
+    method = event.get("httpMethod") or http.get("method")
+    path = event.get("rawPath") or event.get("path") or ""
+    query = event.get("queryStringParameters") or {}
+    path_action = re.search(r"/api/([^/]+)/?$", path)
+    action = path_action[1] if path_action else None
+    if "api" in query or (action is None and "/api/" in path):
+        action = query.get("api") or ""
+    return method, action, query
+
+
+def json_response(status, payload):
+    return {
+        "statusCode": status,
+        "headers": {**CORS_HEADERS, "Content-Type": "application/json", "Cache-Control": "no-store"},
+        "body": json.dumps(payload),
+    }
+
+
+def parse_body(event):
+    try:
+        raw = event.get("body") or ""
+        if event.get("isBase64Encoded"):
+            raw = base64.b64decode(raw, validate=True)
+        data = json.loads(raw)
+    except (ValueError, TypeError) as error:
+        raise ValueError("Send a valid JSON object.") from error
+    if not isinstance(data, dict):
+        raise ValueError("Send a valid JSON object.")
+    return data
+
+
+def search_name(data):
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Enter a search name.")
+    return name
+
+
+def new_search(data, name):
+    dates = [data.get(key) for key in ("start_date", "end_date")]
+    if any(not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
+           for value in dates):
+        raise ValueError("Enter check-in and check-out dates in YYYY-MM-DD format.")
+    try:
+        start, end = map(date.fromisoformat, dates)
+    except ValueError as error:
+        raise ValueError("Enter valid check-in and check-out dates.") from error
+    if start < datetime.now(timezone.utc).date() - timedelta(days=1):
+        raise ValueError("Check-in cannot be in the past.")
+    days = (end - start).days
+    if days <= 0:
+        raise ValueError("Check-out must be after check-in.")
+
+    parks = data.get("parks", [data.get("park_id")])
+    if not isinstance(parks, list) or not parks:
+        raise ValueError("Select a campground or enter a park ID.")
+    park_ids = [campground_id(park) for park in parks]
+    if not all(park_ids):
+        raise ValueError("Use numeric park IDs or Recreation.gov campground URLs.")
+    weekends_only = data.get("weekends_only", False)
+    if type(weekends_only) is not bool:
+        raise ValueError("Weekends only must be true or false.")
+    allow_mixed_sites = data.get("allow_mixed_sites", False)
+    if type(allow_mixed_sites) is not bool:
+        raise ValueError("Allow splitting across sites must be true or false.")
+    nights = data.get("nights")
+    if weekends_only and (nights is None or nights == ""):
+        nights = min(2, days)
+    elif "nights" not in data:
+        nights = days
+    if weekends_only and type(nights) is int and nights > 2:
+        raise ValueError("Weekends-only searches support at most 2 consecutive nights.")
+    if type(nights) is not int or not 1 <= nights <= days:
+        raise ValueError(f"Consecutive nights must be between 1 and {days}.")
+    return {
+        "name": name,
+        "enabled": True,
+        "parks": park_ids,
+        "start_date": dates[0],
+        "end_date": dates[1],
+        "campsite_type": None,
+        "campsite_ids": [],
+        "nights": nights,
+        "weekends_only": weekends_only,
+        "allow_mixed_sites": allow_mixed_sites,
+        "priority": "normal",
+        "created_at": datetime.now().isoformat(),
+        "last_availability_state": None,
+    }
+
+
+def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
+                            save_config_fn=None, manual_check_fn=None):
+    method, action, query = mini_app_route(event)
+    if method == "OPTIONS":
+        return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
+    if method == "GET" and action is None:
+        return {
+            "statusCode": 200,
+            "headers": {**CORS_HEADERS, "Content-Type": "text/html; charset=utf-8"},
+            "body": pkgutil.get_data(__name__, "mini_app.html").decode("utf-8"),
+        }
+
+    allowed_methods = {
+        "campgrounds": ("GET",),
+        "searches": ("GET", "POST"),
+        "toggle": ("POST",),
+        "toggle_mixed_sites": ("POST",),
+        "delete": ("POST",),
+        "check": ("POST",),
+    }
+    if action not in allowed_methods:
+        return json_response(404, {"error": "Unknown search manager endpoint."})
+    if method not in allowed_methods[action]:
+        response = json_response(405, {"error": "Method not allowed."})
+        response["headers"]["Allow"] = ", ".join(allowed_methods[action])
+        return response
+    headers = {key.lower(): value for key, value in (event.get("headers") or {}).items()}
+    try:
+        user = validate_telegram_init_data(headers.get("x-telegram-init-data", ""), bot_token)
+    except ValueError as error:
+        return json_response(401, {"error": str(error)})
+    user_id = user["id"]
+    allowed_user_ids = {
+        value for raw in os.environ.get("ALLOWED_TELEGRAM_USER_IDS", "").split(",")
+        if re.fullmatch(r"[0-9]+", value := raw.strip())
+    }
+    if str(user_id) not in allowed_user_ids:
+        return json_response(403, {"error": "Unauthorized Telegram user"})
+
+    if action == "campgrounds":
+        try:
+            return json_response(200, {"results": search_campgrounds(query.get("q") or "")})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
+
+    if action == "check":
+        if manual_check_fn is not None:
+            manual_check_fn(user_id, bot_token, bucket_name, user_id)
+        return json_response(200, {"ok": True})
+
+    if method == "POST":
+        try:
+            data = parse_body(event)
+            name = search_name(data)
+            if action == "searches":
+                name = name.strip()
+                added = new_search(data, name)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+
+    if load_config_fn is None or (method == "POST" and save_config_fn is None):
+        from telegram_handler import load_user_config, save_user_config
+        load_config_fn = load_config_fn or load_user_config
+        save_config_fn = save_config_fn or save_user_config
+
+    config = load_config_fn(bucket_name, user_id)
+    if config is None:
+        return json_response(500, {"error": "Couldn't load your searches."})
+    searches = config.get("searches", [])
+    if method == "GET":
+        return json_response(200, {"searches": searches, "user": user})
+
+    index = next((i for i, search in enumerate(searches)
+                  if search["name"].lower() == name.lower()), None)
+    if action == "searches":
+        if index is not None:
+            return json_response(409, {"error": "You already have a search with that name."})
+        searches = [*searches, added]
+    elif index is None:
+        return json_response(404, {"error": "Search not found."})
+    else:
+        searches = searches.copy()
+        if action == "toggle":
+            search = searches[index]
+            searches[index] = {**search, "enabled": not search.get("enabled", True)}
+        elif action == "toggle_mixed_sites":
+            search = searches[index]
+            searches[index] = {**search, "allow_mixed_sites": not bool(search.get("allow_mixed_sites", False))}
+        else:
+            searches.pop(index)
+
+    if not save_config_fn(bucket_name, user_id, {**config, "searches": searches}):
+        return json_response(500, {"error": "Couldn't save your changes."})
+    if action == "searches":
+        return json_response(201, {"search": added, "searches": searches})
+    return json_response(200, {"searches": searches})
