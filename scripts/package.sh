@@ -52,6 +52,7 @@ package_campbot() {
     echo "   Copying source files..."
     cp "$PROJECT_ROOT/src/campsite_checker/campsite_handler.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/camping.py" "$TEMP_DIR/"
+    cp "$PROJECT_ROOT/src/campsite_checker/permits.py" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/clients" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/enums" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/utils" "$TEMP_DIR/"

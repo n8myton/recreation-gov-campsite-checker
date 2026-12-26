@@ -11,6 +11,7 @@ import urllib.parse
 import os
 import boto3
 from datetime import datetime, timedelta
+from html import escape
 import re
 
 # Load environment variables when running locally (only import dotenv if available)
@@ -29,6 +30,13 @@ try:
 except ImportError:
     CAMPING_AVAILABLE = False
     print("Warning: camping module not available")
+
+try:
+    from permits import check_permit, generate_permit_human_output
+    PERMITS_AVAILABLE = True
+except ImportError:
+    PERMITS_AVAILABLE = False
+    print("Warning: permits module not available")
 
 def load_user_config(bucket_name, user_id):
     """Load user-specific search configuration from S3"""
@@ -147,6 +155,18 @@ def format_campsite_availability_message(camping_output, has_availabilities, sea
     
     return None, None, 0  # Don't notify if no specific availability found
 
+def format_permit_availability_message(result):
+    title = "🏔️ PERMITS FOUND!"
+    message = f"<b>FOUND: {escape(result['search_name'])}</b>\n\n"
+    message += sanitize_for_telegram(result["camping_output"])
+    if result["permits"]:
+        message += "\n\n📅 <b>Book now:</b>\n"
+        message += "\n".join(
+            f"https://www.recreation.gov/permits/{escape(str(permit_id))}"
+            for permit_id in result["permits"]
+        )
+    return message, title, 1
+
 def extract_site_count_from_output(camping_output):
     """Extract the total number of available sites from camping output"""
     if not camping_output:
@@ -177,7 +197,9 @@ def should_notify_availability_change(result, last_state):
     current_has_sites = result.get('has_availabilities', False)
     current_count = 0
     
-    if current_has_sites:
+    if 'available_count' in result:
+        current_count = result['available_count']
+    elif current_has_sites:
         current_count = extract_site_count_from_output(result.get('camping_output', ''))
     
     # Create current state
@@ -237,6 +259,9 @@ def process_search(search_config):
         return None
     
     try:
+        if search_config.get('search_type') == 'permit':
+            return process_permit_search(search_config)
+
         parks = search_config['parks']
         start_date = datetime.strptime(search_config['start_date'], '%Y-%m-%d')
         end_date = datetime.strptime(search_config['end_date'], '%Y-%m-%d')
@@ -283,6 +308,39 @@ def process_search(search_config):
             'has_availabilities': False
         }
 
+def process_permit_search(search_config):
+    if not PERMITS_AVAILABLE:
+        raise RuntimeError("Permits module not available")
+
+    permits = search_config.get('permits') or search_config.get('parks', [])
+    start_date = datetime.strptime(search_config['start_date'], '%Y-%m-%d')
+    end_date = datetime.strptime(search_config['end_date'], '%Y-%m-%d')
+    search_name = search_config.get('name', 'Unnamed Search')
+    print(f"Processing permit search: {search_name}")
+
+    info_by_permit_id = {
+        permit_id: check_permit(
+            permit_id,
+            start_date,
+            end_date,
+            division_ids=search_config.get('division_ids', ()),
+            group_size=search_config.get('group_size', 1),
+            weekends_only=search_config.get('weekends_only', False),
+        )
+        for permit_id in permits
+    }
+    output, has_availabilities = generate_permit_human_output(info_by_permit_id, start_date, end_date)
+    return {
+        'search_type': 'permit',
+        'permits': permits,
+        'available_count': sum(info[0] for info in info_by_permit_id.values()),
+        'camping_output': output,
+        'has_availabilities': has_availabilities,
+        'search_name': search_name,
+        'date_range': f"{search_config['start_date']} to {search_config['end_date']}",
+        'priority': search_config.get('priority', 'normal'),
+    }
+
 def notify_user(result, user_config, bucket_name=None):
     """Send notifications to a user via their preferred channels with state-based change detection"""
     notifications_sent = 0
@@ -322,12 +380,16 @@ def notify_user(result, user_config, bucket_name=None):
     
     # Proceed with notification - enhance message with reason
     try:
-        message, title, priority = format_campsite_availability_message(
-            result['camping_output'],
-            result['has_availabilities'],
-            result['search_name'],
-            result.get('parks')
-        )
+        is_permit = result.get('search_type') == 'permit'
+        if is_permit:
+            message, title, priority = format_permit_availability_message(result)
+        else:
+            message, title, priority = format_campsite_availability_message(
+                result['camping_output'],
+                result['has_availabilities'],
+                result['search_name'],
+                result.get('parks')
+            )
         
         if not message:  # No message to send
             return 0
@@ -339,7 +401,10 @@ def notify_user(result, user_config, bucket_name=None):
             message = f"🎉 NEW: Availability just appeared!\n\n{message}"
         elif reason == "significant_increase":
             site_count = new_state.get('site_count', 0)
-            message = f"📈 MORE SITES: Now {site_count} sites available!\n\n{message}"
+            if is_permit:
+                message = f"📈 MORE PERMIT AVAILABILITY: Now {site_count} divisions available!\n\n{message}"
+            else:
+                message = f"📈 MORE SITES: Now {site_count} sites available!\n\n{message}"
         
         # Adjust priority based on search config
         if result.get('priority') == 'high':
@@ -600,20 +665,19 @@ def handle_manual_check(event, context):
                 if result.get('has_availabilities') and bot_token and chat_id:
                     availabilities_found += 1
                     
-                    # Sanitize the camping output for safe Telegram sending
-                    safe_output = sanitize_for_telegram(result.get('camping_output', 'Availability found but no details available'))
-                    
-                    # Build message with booking links
-                    message = f"🎉 <b>FOUND: {search_name}</b>\n\n{safe_output}\n\n"
-                    
-                    # Add booking links for each park
-                    park_ids = result.get('parks', [])
-                    if park_ids:
-                        message += "📅 <b>Book now:</b>\n"
-                        for park_id in park_ids:
-                            message += f"https://www.recreation.gov/camping/campgrounds/{park_id}\n"
+                    if result.get('search_type') == 'permit':
+                        message, title, _ = format_permit_availability_message(result)
+                        message = f"<b>{title}</b>\n\n{message}"
                     else:
-                        message += "🏕 Book now! 🏕"
+                        safe_output = sanitize_for_telegram(result.get('camping_output', 'Availability found but no details available'))
+                        message = f"🎉 <b>FOUND: {search_name}</b>\n\n{safe_output}\n\n"
+                        park_ids = result.get('parks', [])
+                        if park_ids:
+                            message += "📅 <b>Book now:</b>\n"
+                            for park_id in park_ids:
+                                message += f"https://www.recreation.gov/camping/campgrounds/{park_id}\n"
+                        else:
+                            message += "🏕 Book now! 🏕"
                     
                     print(f"🔍 DEBUG: Sending message with length: {len(message)}")
                     print(f"🔍 DEBUG: First 200 chars: {message[:200]}...")

@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 import requests
 import user_agent 
@@ -8,6 +9,15 @@ from utils import formatter
 LOG = logging.getLogger(__name__)
 
 
+class RecreationRequestError(RuntimeError):
+    def __init__(self, response, url):
+        self.status_code = response.status_code
+        super().__init__(
+            "failedRequest",
+            f"ERROR, {self.status_code} code received from {url}: {response.text}",
+        )
+
+
 class RecreationClient:
 
     BASE_URL = "https://www.recreation.gov"
@@ -15,6 +25,9 @@ class RecreationClient:
         BASE_URL + "/api/camps/availability/campground/{park_id}/month"
     )
     MAIN_PAGE_ENDPOINT = BASE_URL + "/api/camps/campgrounds/{park_id}"
+    PERMIT_CONTENT_ENDPOINT = BASE_URL + "/api/permitcontent/{permit_id}"
+    PERMIT_AVAILABILITY_ENDPOINT = BASE_URL + "/api/permits/{permit_id}/availability/month"
+    PERMIT_INYO_AVAILABILITY_ENDPOINT = BASE_URL + "/api/permitinyo/{permit_id}/availabilityv2"
 
     headers = {"User-Agent": user_agent.generate_user_agent() }
     
@@ -36,13 +49,70 @@ class RecreationClient:
         return resp["campground"]["facility_name"]
 
     @classmethod
+    def get_permit_content(cls, permit_id):
+        return cls._send_request(cls.PERMIT_CONTENT_ENDPOINT.format(permit_id=permit_id), {})["payload"]
+
+    @classmethod
+    def get_permit_name(cls, permit_id):
+        return cls.get_permit_content(permit_id)["name"]
+
+    @classmethod
+    def get_permit_divisions(cls, permit_id):
+        return cls.permit_division_names(cls.get_permit_content(permit_id))
+
+    @staticmethod
+    def permit_division_names(content):
+        return {
+            str(division_id): info.get("name", str(division_id))
+            for division_id, info in content["divisions"].items()
+        }
+
+    @classmethod
+    def get_permit_availability(cls, permit_id, start_date, end_date):
+        availability = {}
+        month = datetime(start_date.year, start_date.month, 1)
+        url = cls.PERMIT_AVAILABILITY_ENDPOINT.format(permit_id=permit_id)
+        while (month.year, month.month) <= (end_date.year, end_date.month):
+            try:
+                response = cls._send_request(url, {
+                    "start_date": formatter.format_date(month),
+                    "commercial_acct": "false",
+                    "is_lottery": "false",
+                })
+            except RecreationRequestError as error:
+                if error.status_code != 404:
+                    raise
+                return cls._get_inyo_permit_availability(permit_id, start_date, end_date)
+
+            for division_id, division in response["payload"]["availability"].items():
+                for date, quota in division["date_availability"].items():
+                    if quota["remaining"] > 0:
+                        availability.setdefault(str(division_id), {})[date[:10]] = quota["remaining"]
+
+            if (month.year, month.month) == (end_date.year, end_date.month):
+                break
+            year, month_index = divmod(month.month, 12)
+            month = month.replace(year=month.year + year, month=month_index + 1)
+        return availability
+
+    @classmethod
+    def _get_inyo_permit_availability(cls, permit_id, start_date, end_date):
+        response = cls._send_request(cls.PERMIT_INYO_AVAILABILITY_ENDPOINT.format(permit_id=permit_id), {
+            "start_date": start_date.strftime("%Y-%m-%d"),
+            "end_date": end_date.strftime("%Y-%m-%d"),
+            "commercial_acct": "false",
+        })
+        availability = {}
+        for date, divisions in response["payload"].items():
+            for division_id, division in divisions.items():
+                quota = division.get("quota_usage_by_member_daily") or division.get("quota_usage_by_group_daily")
+                if quota and quota["remaining"] > 0:
+                    availability.setdefault(str(division_id), {})[date] = quota["remaining"]
+        return availability
+
+    @classmethod
     def _send_request(cls, url, params):
         resp = requests.get(url, params=params, headers=cls.headers)
         if resp.status_code != 200:
-            raise RuntimeError(
-                "failedRequest",
-                "ERROR, {status_code} code received from {url}: {resp_text}".format(
-                    status_code=resp.status_code, url=url, resp_text=resp.text
-                ),
-            )
+            raise RecreationRequestError(resp, url)
         return resp.json()
