@@ -686,7 +686,7 @@ def campsite_checker_handler(event, context):
         for user_config in user_configs:
             user_id = user_config.get('_user_id', 'unknown')
             user_searches = user_config.get('searches', [])
-            state_changed = False
+            updated_states = {}
             LOG.debug("Processing %s searches for user %s", len(user_searches), user_id)
             
             for search_config in user_searches:
@@ -703,13 +703,18 @@ def campsite_checker_handler(event, context):
                     # Send notifications to this user
                     last_state = search_config.get('last_availability_state')
                     notifications_sent += notify_user(result, user_config, search_config)
-                    if last_state != search_config.get('last_availability_state'):
-                        state_changed = True
+                    new_state = search_config.get('last_availability_state')
+                    if last_state != new_state:
+                        updated_states[search_config.get('name')] = new_state
 
-            if state_changed:
-                config_to_save = user_config.copy()
-                del config_to_save['_user_id']
-                save_user_config(bucket_name, user_id, config_to_save)
+            if updated_states:
+                latest_config = load_user_config(bucket_name, user_id)
+                if latest_config is not None:
+                    for search in latest_config.get('searches', []):
+                        name = search.get('name')
+                        if name in updated_states:
+                            search['last_availability_state'] = updated_states[name]
+                    save_user_config(bucket_name, user_id, latest_config)
         
         # Summary
         availabilities_found = len([r for r in results if r.get('has_availabilities')])

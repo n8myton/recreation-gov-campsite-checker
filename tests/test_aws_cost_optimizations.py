@@ -8,14 +8,15 @@ import pytest
 import requests
 
 import campsite_handler
-import telegram_handler
-from clients.recreation_client import DEFAULT_TIMEOUT, RecreationClient
+from src.campsite_checker.clients.recreation_client import DEFAULT_TIMEOUT, RecreationClient
+from src.telegram_bot import telegram_handler
 
 
 @pytest.fixture(autouse=True)
 def lambda_environment(monkeypatch):
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     monkeypatch.delenv("RECREATION_HTTP_TIMEOUT", raising=False)
+    monkeypatch.setattr(campsite_handler, "RecreationClient", RecreationClient)
     RecreationClient.clear_cache()
     yield
     RecreationClient.clear_cache()
@@ -107,7 +108,7 @@ def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expe
     }
     s3 = Mock()
     s3.list_objects_v2.return_value = {"Contents": [{"Key": "users/telegram_1.json"}]}
-    s3.get_object.return_value = {"Body": BytesIO(json.dumps(config).encode())}
+    s3.get_object.side_effect = lambda **_: {"Body": BytesIO(json.dumps(config).encode())}
     monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
     process = Mock(side_effect=lambda search: check_result(search, current[int(search["name"])]))
     monkeypatch.setattr(campsite_handler, "process_search", process)
@@ -116,7 +117,11 @@ def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expe
 
     assert result["statusCode"] == 200
     assert json.loads(result["body"])["total_searches"] == 2
-    s3.get_object.assert_called_once_with(Bucket="test-bucket", Key="users/telegram_1.json")
+    assert s3.get_object.call_count == 1 + expected_puts
+    assert all(
+        call.kwargs == {"Bucket": "test-bucket", "Key": "users/telegram_1.json"}
+        for call in s3.get_object.call_args_list
+    )
     assert s3.put_object.call_count == expected_puts
     if expected_puts:
         saved = s3.put_object.call_args.kwargs
@@ -124,6 +129,58 @@ def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expe
         saved_config = json.loads(saved["Body"])
         assert "_user_id" not in saved_config
         assert [s["last_availability_state"]["site_count"] for s in saved_config["searches"]] == list(current)
+
+
+@pytest.mark.parametrize("config_deleted", [False, True])
+def test_scheduled_state_merge_preserves_concurrent_edits(monkeypatch, config_deleted):
+    class NoSuchKey(Exception):
+        pass
+
+    initial = {
+        "searches": [
+            {"name": "deleted search", "last_availability_state": search_state(1)},
+            {"name": "kept search", "last_availability_state": search_state(1)},
+        ],
+        "notification_settings": {"telegram_enabled": False},
+    }
+    edited = {
+        "searches": [
+            {"name": "new search", "enabled": True},
+            {"name": "kept search", "enabled": False},
+        ],
+        "notification_settings": {"telegram_enabled": True},
+    }
+    stored_config = initial
+
+    def get_object(**kwargs):
+        if stored_config is None:
+            raise NoSuchKey
+        return {"Body": BytesIO(json.dumps(stored_config).encode())}
+
+    def process(search):
+        nonlocal stored_config
+        stored_config = None if config_deleted else edited
+        return check_result(search, 2)
+
+    s3 = Mock()
+    s3.exceptions.NoSuchKey = NoSuchKey
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": "users/telegram_1.json"}]}
+    s3.get_object.side_effect = get_object
+    monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
+    monkeypatch.setattr(campsite_handler, "process_search", process)
+
+    result = campsite_handler.lambda_handler({}, None)
+
+    assert result["statusCode"] == 200
+    assert s3.get_object.call_count == 2
+    if config_deleted:
+        s3.put_object.assert_not_called()
+    else:
+        assert s3.put_object.call_count == 1
+        saved = json.loads(s3.put_object.call_args.kwargs["Body"])
+        updated_state = saved["searches"][1].pop("last_availability_state")
+        assert updated_state["site_count"] == 2
+        assert saved == edited
 
 
 @pytest.mark.parametrize(("use_payload", "config", "status"), [
