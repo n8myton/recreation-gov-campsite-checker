@@ -490,7 +490,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     config = load_config_fn(bucket_name, user_id)
     if action == "check":
-        if manual_check_fn is not None:
+        if name is None and manual_check_fn is not None:
             manual_check_fn(user_id, bot_token, bucket_name, user_id)
         return json_response(200, {
             "ok": True, "results": check_searches((config or {}).get("searches", []), name, fetch_available),

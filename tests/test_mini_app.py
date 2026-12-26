@@ -252,8 +252,10 @@ def test_check_returns_live_results_and_handles_upstream_errors(app, valid_searc
     results = json.loads(request("POST", "check", {})["body"])["results"]
     assert [(row["name"], row["park_id"]) for row in results] == [("Upper Pines", "232447")]
     notify.assert_called_once_with(USER["id"], TOKEN, "bucket", USER["id"])
+    notify.reset_mock()
     request.fetch_available.side_effect = OSError
     named = json.loads(request("POST", "check", {"name": "Paused search"})["body"])
+    notify.assert_not_called()
     assert named["ok"]
     assert named["results"][0]["name"] == "Paused search"
     assert named["results"][0]["error"] == mini_app.AVAILABILITY_ERROR
