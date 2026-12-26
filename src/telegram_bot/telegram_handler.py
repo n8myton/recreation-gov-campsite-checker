@@ -6,6 +6,7 @@ Handles user interactions and manages per-user campsite search configurations.
 
 import hmac
 import json
+import logging
 import urllib.request
 import urllib.parse
 import os
@@ -13,6 +14,8 @@ import boto3
 from datetime import datetime, timedelta
 import re
 from mini_app import handle_mini_app_request, mini_app_route
+
+LOG = logging.getLogger(__name__)
 
 # Load environment variables when running locally
 try:
@@ -70,7 +73,7 @@ def load_user_config(bucket_name, user_id):
         save_user_config(bucket_name, user_id, default_config)
         return default_config
     except Exception as e:
-        print(f"Error loading user config for {user_id}: {e}")
+        LOG.error("Error loading user config for %s: %s", user_id, e)
         return None
 
 def save_user_config(bucket_name, user_id, config):
@@ -88,7 +91,7 @@ def save_user_config(bucket_name, user_id, config):
         )
         return True
     except Exception as e:
-        print(f"Error saving user config for {user_id}: {e}")
+        LOG.error("Error saving user config for %s: %s", user_id, e)
         return False
 
 def get_all_user_configs(bucket_name):
@@ -111,7 +114,7 @@ def get_all_user_configs(bucket_name):
         
         return user_configs
     except Exception as e:
-        print(f"Error loading all user configs: {e}")
+        LOG.error("Error loading all user configs: %s", e)
         return []
 
 def parse_park_input(park_input):
@@ -604,36 +607,28 @@ def handle_delete_all_command(chat_id, bot_token, bucket_name, user_id):
 
 def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
     """Handle /check command - manually trigger campsite checking via existing Lambda"""
-    print(f"🔍 DEBUG: Starting manual check for user {user_id}")
-    
     config = load_user_config(bucket_name, user_id)
     if not config:
-        print(f"❌ DEBUG: Failed to load config for user {user_id}")
+        LOG.warning("Failed to load config for user %s", user_id)
         return send_telegram_notification(chat_id, "❌ Error loading your configuration", bot_token)
-    
-    print(f"🔍 DEBUG: Loaded config with {len(config.get('searches', []))} total searches")
     
     enabled_searches = [s for s in config.get("searches", []) if s.get("enabled", True)]
     if not enabled_searches:
-        print(f"🔍 DEBUG: No enabled searches found")
         return send_telegram_notification(
             chat_id,
             "❌ You don't have any enabled searches to check.\n\nUse `/add` to create a search or `/toggle` to enable existing ones.",
             bot_token
         )
     
-    print(f"🔍 DEBUG: Found {len(enabled_searches)} enabled searches")
-    
     # Send initial status message
     has_permit_search = any(search.get("search_type") == "permit" for search in enabled_searches)
     resources = "campsites and wilderness permits" if has_permit_search else "campsites"
     status_message = f"🔍 Checking {len(enabled_searches)} search(es) for available {resources}...\n\nThis may take a few moments."
-    print(f"🔍 DEBUG: Sending initial status message")
     send_telegram_notification(chat_id, status_message, bot_token)
     
     try:
         # Invoke the existing campsite checking Lambda
-        print(f"🔍 DEBUG: Invoking campbot Lambda for user {user_id}")
+        LOG.debug("Invoking campbot Lambda for user %s", user_id)
         lambda_client = boto3.client('lambda')
         
         # Prepare payload for the campsite checking Lambda
@@ -641,7 +636,8 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
             'user_id': str(user_id),
             'manual_check': True,
             'telegram_chat_id': chat_id,
-            'telegram_bot_token': bot_token
+            'telegram_bot_token': bot_token,
+            'user_config': config
         }
         
         response = lambda_client.invoke(
@@ -649,25 +645,23 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
             Payload=json.dumps(payload)
         )
         
-        print(f"🔍 DEBUG: Lambda invocation completed with StatusCode: {response['StatusCode']}")
+        LOG.debug("Lambda invocation completed with status: %s", response['StatusCode'])
         
         # Read the response
         response_payload = json.loads(response['Payload'].read().decode('utf-8'))
-        print(f"🔍 DEBUG: Lambda response: {json.dumps(response_payload, indent=2)}")
         
         # Check if the Lambda execution was successful
         if response['StatusCode'] == 200:
             if 'errorMessage' in response_payload:
-                print(f"❌ DEBUG: Lambda returned error: {response_payload['errorMessage']}")
+                LOG.error("Campsite checker returned an error")
                 error_msg = f"❌ Error during campsite check: {response_payload['errorMessage']}"
                 return send_telegram_notification(chat_id, error_msg, bot_token)
             else:
-                print(f"✅ DEBUG: Manual check completed successfully")
                 # The campbot Lambda already sent detailed results and summary to Telegram
                 # No need to send additional message here
                 return {"statusCode": 200, "body": "OK"}
         else:
-            print(f"❌ DEBUG: Lambda invocation failed with status code: {response['StatusCode']}")
+            LOG.error("Lambda invocation failed with status code: %s", response['StatusCode'])
             return send_telegram_notification(
                 chat_id, 
                 "❌ Error invoking campsite checker. Please try again later.",
@@ -675,8 +669,7 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
             )
             
     except Exception as e:
-        print(f"❌ DEBUG: Error invoking campbot Lambda: {str(e)}")
-        print(f"❌ DEBUG: Error type: {type(e).__name__}")
+        LOG.error("Error invoking campbot Lambda: %s", type(e).__name__)
         error_message = f"❌ Error during manual check: {str(e)}\n\nPlease try again or contact support if the issue persists."
         return send_telegram_notification(chat_id, error_message, bot_token)
 
@@ -684,6 +677,9 @@ def telegram_bot_handler(event, context):
     """
     Main Telegram Bot Lambda handler - processes incoming webhook messages
     """
+    level = getattr(logging, os.environ.get('LOG_LEVEL', 'INFO').upper(), logging.INFO)
+    LOG.setLevel(level if isinstance(level, int) else logging.INFO)
+
     try:
         bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
         bucket_name = os.environ.get('CONFIG_BUCKET')
@@ -750,7 +746,7 @@ def telegram_bot_handler(event, context):
         chat_id = message['chat']['id']
         text = message.get('text', '')
         
-        print(f"Received message from user {user_id}: {text}")
+        LOG.debug("Received message from user %s", user_id)
         
         # Handle commands
         if text.startswith(('/start', '/help', '/app')):
@@ -806,7 +802,7 @@ Type `/help` for more details!"""
         return {"statusCode": 200, "body": "OK"}
         
     except Exception as e:
-        print(f"Error in Telegram bot handler: {e}")
+        LOG.error("Error in Telegram bot handler: %s", type(e).__name__)
         return {
             "statusCode": 500,
             "body": json.dumps({"error": str(e)})

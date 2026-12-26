@@ -6,6 +6,7 @@ Sends notifications via Telegram when availability is found.
 """
 
 import json
+import logging
 import urllib.request
 import urllib.parse
 import os
@@ -13,6 +14,8 @@ import boto3
 from datetime import date, datetime, timedelta
 from html import escape
 import re
+
+LOG = logging.getLogger(__name__)
 
 # Load environment variables when running locally (only import dotenv if available)
 try:
@@ -25,18 +28,18 @@ except ImportError:
 
 # Import your camping functionality
 try:
-    from camping import generate_human_output, check_park
+    from camping import RecreationClient, generate_human_output, check_park
     CAMPING_AVAILABLE = True
 except ImportError:
     CAMPING_AVAILABLE = False
-    print("Warning: camping module not available")
+    LOG.warning("Camping module not available")
 
 try:
     from permits import check_permit, generate_permit_human_output
     PERMITS_AVAILABLE = True
 except ImportError:
     PERMITS_AVAILABLE = False
-    print("Warning: permits module not available")
+    LOG.warning("Permits module not available")
 
 def load_user_config(bucket_name, user_id):
     """Load user-specific search configuration from S3"""
@@ -50,7 +53,7 @@ def load_user_config(bucket_name, user_id):
     except s3.exceptions.NoSuchKey:
         return None
     except Exception as e:
-        print(f"Error loading user config for {user_id}: {e}")
+        LOG.error("Error loading user config for %s: %s", user_id, e)
         return None
 
 def save_user_config(bucket_name, user_id, config):
@@ -68,7 +71,7 @@ def save_user_config(bucket_name, user_id, config):
         )
         return True
     except Exception as e:
-        print(f"Error saving user config for {user_id}: {e}")
+        LOG.error("Error saving user config for %s: %s", user_id, e)
         return False
 
 def get_all_user_configs(bucket_name):
@@ -93,7 +96,7 @@ def get_all_user_configs(bucket_name):
         
         return user_configs
     except Exception as e:
-        print(f"Error loading all user configs: {e}")
+        LOG.error("Error loading all user configs: %s", e)
         return []
 
 def _parse_availability_summary(line):
@@ -254,20 +257,6 @@ def should_notify_availability_change(result, last_state):
     # Case 4: No availability in either state
     return False, "no_availability", current_state
 
-def update_search_availability_state(bucket_name, user_id, search_name, new_state):
-    """Update the availability state for a specific search"""
-    config = load_user_config(bucket_name, user_id)
-    if not config:
-        return False
-    
-    # Find the search and update its state
-    for search in config.get('searches', []):
-        if search['name'] == search_name:
-            search['last_availability_state'] = new_state
-            break
-    
-    return save_user_config(bucket_name, user_id, config)
-
 def is_search_expired(search_config, reference_date=None):
     """Return whether the search's checkout date has passed."""
     try:
@@ -319,7 +308,7 @@ def process_search(search_config):
         search_name = search_config.get('name', 'Unnamed Search')
         allow_mixed_sites = search_config.get("allow_mixed_sites", False)
         
-        print(f"Processing search: {search_name}")
+        LOG.debug("Processing search: %s", search_name)
         
         # Check each park
         info_by_park_id = {}
@@ -368,7 +357,7 @@ def process_permit_search(search_config):
     start_date = datetime.strptime(search_config['start_date'], '%Y-%m-%d')
     end_date = datetime.strptime(search_config['end_date'], '%Y-%m-%d')
     search_name = search_config.get('name', 'Unnamed Search')
-    print(f"Processing permit search: {search_name}")
+    LOG.debug("Processing permit search: %s", search_name)
 
     info_by_permit_id = {
         permit_id: check_permit(
@@ -393,7 +382,7 @@ def process_permit_search(search_config):
         'priority': search_config.get('priority', 'normal'),
     }
 
-def notify_user(result, user_config, bucket_name=None):
+def notify_user(result, user_config, search_config):
     """Send notifications to a user via their preferred channels with state-based change detection"""
     notifications_sent = 0
     
@@ -403,31 +392,22 @@ def notify_user(result, user_config, bucket_name=None):
             return _send_error_notification(result, user_config)
         else:
             # Transient error (429, timeout, etc.) - log but don't notify
-            print(f"⚠️ Transient error for '{result.get('search_name')}': {result.get('error')} (not notifying user)")
+            LOG.warning("Transient error for '%s': %s (not notifying user)", result.get('search_name'), result['error'])
             return 0
     
-    # For availability notifications, use state-based change detection
-    if not result.get('has_availabilities'):
-        # No availability - just update state without notifying
-        if bucket_name:
-            _update_search_state_if_needed(result, user_config, bucket_name)
-        return 0
-    
-    # Check if we should notify based on state changes
     search_name = result.get('search_name', 'Unknown')
-    last_state = _get_search_last_state(result, user_config)
+    last_state = search_config.get('last_availability_state')
     
     should_notify, reason, new_state = should_notify_availability_change(result, last_state)
     
-    # Update the state regardless of notification decision
-    if bucket_name:
-        user_id = user_config.get('_user_id')
-        if user_id:
-            update_search_availability_state(bucket_name, user_id, search_name, new_state)
-            print(f"🔄 Updated availability state for '{search_name}': {reason}")
+    if not last_state or any(
+        new_state.get(key, default) != last_state.get(key, default)
+        for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False))
+    ):
+        search_config['last_availability_state'] = new_state
+        LOG.debug("Updated availability state for '%s': %s", search_name, reason)
     
     if not should_notify:
-        print(f"🔇 Skipping notification for '{search_name}': {reason}")
         return 0
     
     # Proceed with notification - enhance message with reason
@@ -481,15 +461,15 @@ def notify_user(result, user_config, bucket_name=None):
                         notifications_sent += 1
                         result['telegram_notification_sent'] = True
                         result['notification_reason'] = reason
-                        print(f"✅ Sent notification to user {user_id}: {reason}")
+                        LOG.info("Sent notification to user %s: %s", user_id, reason)
                 except Exception as telegram_error:
-                    print(f"❌ Failed to send Telegram notification to user {user_id}: {telegram_error}")
+                    LOG.error("Failed to send Telegram notification to user %s: %s", user_id, type(telegram_error).__name__)
                     result['telegram_notification_error'] = str(telegram_error)
         
         return notifications_sent
         
     except Exception as notification_error:
-        print(f"❌ Error in notify_user: {notification_error}")
+        LOG.error("Error in notify_user: %s", notification_error)
         result['notification_error'] = str(notification_error)
         return 0
 
@@ -545,41 +525,12 @@ def _send_error_notification(result, user_config):
                 if telegram_result and telegram_result.get('ok'):
                     notifications_sent += 1
                     result['telegram_notification_sent'] = True
-                    print(f"✅ Sent error notification to user {user_id}")
+                    LOG.info("Sent error notification to user %s", user_id)
             except Exception as telegram_error:
-                print(f"❌ Failed to send Telegram error notification to user {user_id}: {telegram_error}")
+                LOG.error("Failed to send Telegram error notification to user %s: %s", user_id, type(telegram_error).__name__)
                 result['telegram_notification_error'] = str(telegram_error)
     
     return notifications_sent
-
-def _get_search_last_state(result, user_config):
-    """Get the last availability state for a search"""
-    search_name = result.get('search_name', 'Unknown')
-    
-    for search in user_config.get('searches', []):
-        if search.get('name') == search_name:
-            return search.get('last_availability_state')
-    
-    return None
-
-def _update_search_state_if_needed(result, user_config, bucket_name):
-    """Update search state even when there's no availability"""
-    search_name = result.get('search_name', 'Unknown')
-    last_state = _get_search_last_state(result, user_config)
-    
-    # Create new state for no availability
-    new_state = {
-        'has_sites': False,
-        'site_count': 0,
-        'last_checked': datetime.now().isoformat()
-    }
-    
-    # Only update if state actually changed
-    if not last_state or last_state.get('has_sites', False):
-        user_id = user_config.get('_user_id')
-        if user_id:
-            update_search_availability_state(bucket_name, user_id, search_name, new_state)
-            print(f"🔄 Updated state for '{search_name}': availability_disappeared")
 
 def sanitize_for_telegram(text):
     """Sanitize text for safe Telegram sending"""
@@ -624,7 +575,7 @@ def send_telegram_notification(bot_token, chat_id, message):
             return json.loads(result)
             
     except Exception as e:
-        print(f"HTML parsing failed: {e}")
+        LOG.debug("Telegram HTML send failed: %s", type(e).__name__)
         
         # Fallback: try without any parsing
         try:
@@ -645,7 +596,7 @@ def send_telegram_notification(bot_token, chat_id, message):
                 return json.loads(result)
                 
         except Exception as fallback_error:
-            print(f"Failed to send Telegram message (both HTML and plain): {fallback_error}")
+            LOG.error("Failed to send Telegram message (both HTML and plain): %s", type(fallback_error).__name__)
             return None
 
 def notify_archived_searches(bot_token, chat_id, archived):
@@ -666,7 +617,7 @@ def handle_manual_check(event, context):
         bot_token = event.get('telegram_bot_token')
         bucket_name = os.environ.get('CONFIG_BUCKET')
         
-        print(f"🔍 Manual check for user {user_id}, chat {chat_id}")
+        LOG.debug("Manual check for user %s, chat %s", user_id, chat_id)
         
         if not CAMPING_AVAILABLE:
             error_msg = "❌ Camping module not available"
@@ -678,7 +629,9 @@ def handle_manual_check(event, context):
             }
         
         # Load user configuration
-        user_config = load_user_config(bucket_name, user_id)
+        user_config = event.get('user_config')
+        if user_config is None:
+            user_config = load_user_config(bucket_name, user_id)
         if not user_config:
             error_msg = "❌ No searches found for your account"
             if bot_token and chat_id:
@@ -719,7 +672,7 @@ def handle_manual_check(event, context):
                 "body": json.dumps({"error": "No enabled searches"})
             }
         
-        print(f"🔍 Processing {len(enabled_searches)} enabled searches for user {user_id}")
+        LOG.debug("Processing %s enabled searches for user %s", len(enabled_searches), user_id)
         
         # Process each search
         results = []
@@ -728,7 +681,6 @@ def handle_manual_check(event, context):
         for search_config in enabled_searches:
             try:
                 search_name = search_config.get('name', 'Unnamed Search')
-                print(f"🔍 Checking search: {search_name}")
                 
                 result = process_search(search_config)
                 
@@ -750,24 +702,21 @@ def handle_manual_check(event, context):
                         else:
                             message += "🏕 Book now! 🏕"
                     
-                    print(f"🔍 DEBUG: Sending message with length: {len(message)}")
-                    print(f"🔍 DEBUG: First 200 chars: {message[:200]}...")
-                    
                     send_telegram_notification(bot_token, chat_id, message)
-                    print(f"✅ Sent availability notification for {search_name}")
+                    LOG.info("Sent availability notification for %s", search_name)
                 elif result.get('error') and bot_token and chat_id:
                     # Only notify for important errors (not transient API issues)
                     if _should_notify_error(result['error']):
                         error_message = f"⚠️ <b>Error in search: {search_name}</b>\n\n{result['error']}\n\nPlease check your search criteria."
                         send_telegram_notification(bot_token, chat_id, error_message)
-                        print(f"❌ Sent error notification for {search_name}")
+                        LOG.info("Sent error notification for %s", search_name)
                     else:
-                        print(f"⚠️ Transient error for {search_name} (not notifying): {result['error']}")
+                        LOG.warning("Transient error for %s (not notifying): %s", search_name, result['error'])
                 
                 results.append(result)
                 
             except Exception as search_error:
-                print(f"❌ Error processing search {search_config.get('name', 'Unknown')}: {search_error}")
+                LOG.error("Error processing search %s: %s", search_config.get('name', 'Unknown'), type(search_error).__name__)
                 error_result = {
                     'search_name': search_config.get('name', 'Unknown'),
                     'user_id': user_id,
@@ -803,7 +752,7 @@ def handle_manual_check(event, context):
         }
         
     except Exception as e:
-        print(f"❌ Error in handle_manual_check: {e}")
+        LOG.error("Error in handle_manual_check: %s", type(e).__name__)
         error_msg = f"❌ Error during manual check: {str(e)}"
         
         if event.get('telegram_bot_token') and event.get('telegram_chat_id'):
@@ -819,10 +768,18 @@ def campsite_checker_handler(event, context):
     Main Campsite Checker Lambda handler
     Supports both scheduled monitoring and manual check requests from Telegram bot
     """
+    level = getattr(logging, os.environ.get('LOG_LEVEL', 'INFO').upper(), logging.INFO)
+    level = level if isinstance(level, int) else logging.INFO
+    LOG.setLevel(level)
+
+    if CAMPING_AVAILABLE:
+        logging.getLogger('camping').setLevel(level)
+        logging.getLogger(RecreationClient.__module__).setLevel(level)
+        RecreationClient.clear_cache()
+
     try:
         # Check if this is a manual check request from Telegram bot
         if event.get('manual_check') and event.get('user_id'):
-            print(f"🔍 Processing manual check request for user {event['user_id']}")
             return handle_manual_check(event, context)
         
         # Scheduled monitoring logic - multi-user mode
@@ -830,7 +787,7 @@ def campsite_checker_handler(event, context):
         
         if not bucket_name:
             error_msg = "CONFIG_BUCKET environment variable not set"
-            print(f"❌ {error_msg}")
+            LOG.error("%s", error_msg)
             return {
                 "statusCode": 500,
                 "body": json.dumps({"error": error_msg})
@@ -838,7 +795,7 @@ def campsite_checker_handler(event, context):
         
         if not CAMPING_AVAILABLE:
             error_msg = "Camping module not available"
-            print(f"❌ {error_msg}")
+            LOG.error("%s", error_msg)
             return {
                 "statusCode": 500,
                 "body": json.dumps({"error": error_msg})
@@ -850,11 +807,10 @@ def campsite_checker_handler(event, context):
         archived_count = 0
         
         # Load all user configurations
-        print("Running multi-user campsite monitoring")
         user_configs = get_all_user_configs(bucket_name)
         
         if not user_configs:
-            print("No user configurations found")
+            LOG.info("No user configurations found")
             return {
                 "statusCode": 200,
                 "body": json.dumps({
@@ -869,18 +825,11 @@ def campsite_checker_handler(event, context):
         
         for user_config in user_configs:
             user_id = user_config.get('_user_id', 'unknown')
-            archived = archive_expired_searches(user_config)
-            if archived:
-                config_to_save = {k: v for k, v in user_config.items() if k != '_user_id'}
-                if save_user_config(bucket_name, user_id, config_to_save):
-                    archived_count += len(archived)
-                    notification_settings = user_config.get('notification_settings', {})
-                    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
-                    if bot_token and notification_settings.get('telegram_enabled', True):
-                        notifications_sent += notify_archived_searches(bot_token, user_id, archived)
+            has_expired_searches = bool(archive_expired_searches(user_config))
 
             user_searches = user_config.get('searches', [])
-            print(f"Processing {len(user_searches)} searches for user {user_id}")
+            updated_states = {}
+            LOG.debug("Processing %s searches for user %s", len(user_searches), user_id)
             
             for search_config in user_searches:
                 if not search_config.get('enabled', True):
@@ -894,14 +843,36 @@ def campsite_checker_handler(event, context):
                     results.append(result)
                     
                     # Send notifications to this user
-                    user_notifications = notify_user(result, user_config, bucket_name)
-                    notifications_sent += user_notifications
+                    last_state = search_config.get('last_availability_state')
+                    notifications_sent += notify_user(result, user_config, search_config)
+                    new_state = search_config.get('last_availability_state')
+                    if last_state != new_state:
+                        updated_states[search_config.get('name')] = new_state
+
+            if updated_states or has_expired_searches:
+                latest_config = load_user_config(bucket_name, user_id)
+                if latest_config is None:
+                    continue
+                archived = archive_expired_searches(latest_config) if has_expired_searches else []
+                for search in latest_config.get('searches', []):
+                    name = search.get('name')
+                    if name in updated_states:
+                        search['last_availability_state'] = updated_states[name]
+                if not (updated_states or archived) or not save_user_config(bucket_name, user_id, latest_config):
+                    continue
+                if archived:
+                    archived_count += len(archived)
+                    notification_settings = latest_config.get('notification_settings', {})
+                    bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+                    if bot_token and notification_settings.get('telegram_enabled', True):
+                        notifications_sent += notify_archived_searches(bot_token, user_id, archived)
         
         # Summary
         availabilities_found = len([r for r in results if r.get('has_availabilities')])
         users_processed = len(set(r.get('user_id') for r in results if r.get('user_id')))
         
-        print(f"Processed {total_searches} searches across {users_processed} users, found availability in {availabilities_found}, sent {notifications_sent} notifications")
+        LOG.info("Processed %s searches across %s users, found availability in %s, sent %s notifications",
+                 total_searches, users_processed, availabilities_found, notifications_sent)
         
         return {
             "statusCode": 200,
@@ -919,7 +890,7 @@ def campsite_checker_handler(event, context):
         
     except Exception as e:
         error_msg = f"Lambda execution failed: {str(e)}"
-        print(f"❌ {error_msg}")
+        LOG.error("%s", error_msg)
         
         return {
             "statusCode": 500,

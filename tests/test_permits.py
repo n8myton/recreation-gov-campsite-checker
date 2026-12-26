@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
-import requests
 
 import campsite_handler
 import permits
@@ -16,6 +15,7 @@ START = datetime(2027, 1, 29)
 END = datetime(2027, 2, 1)
 PERMIT_ID = "445859"
 PERMIT_LINK = "https://www.recreation.gov/permits/445859"
+WEBHOOK_SECRET = "test-webhook-secret"
 
 
 def http_response(status_code, payload=None):
@@ -36,7 +36,7 @@ def test_standard_availability_checks_each_month(monkeypatch):
             "2027-02-01T00:00:00Z": {"remaining": 2},
         }}}}),
     ])
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
 
     assert RecreationClient.get_permit_name(PERMIT_ID) == "Wilderness"
     assert RecreationClient.get_permit_availability(PERMIT_ID, START, END) == {
@@ -68,7 +68,7 @@ def test_standard_404_uses_full_inyo_months_and_merges_availability(monkeypatch)
             "2027-02-01": {"10": {"quota_usage_by_member_daily": {"total": 10, "remaining": 3}}},
         }),
     ])
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
     assert RecreationClient.get_permit_availability(PERMIT_ID, START, END) == {
         "10": {"2027-01-29": 5, "2027-02-01": 3},
         "11": {"2027-01-29": 1},
@@ -86,7 +86,7 @@ def test_standard_404_uses_full_inyo_months_and_merges_availability(monkeypatch)
 
 def test_inyo_partial_month_query_uses_full_leap_year_february(monkeypatch):
     get = Mock(side_effect=[http_response(404), http_response(200, {})])
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
     assert RecreationClient.get_permit_availability(
         PERMIT_ID, datetime(2028, 2, 10), datetime(2028, 2, 15),
     ) == {}
@@ -99,7 +99,7 @@ def test_inyo_partial_month_query_uses_full_leap_year_february(monkeypatch):
 
 def test_inyo_month_error_does_not_return_partial_availability(monkeypatch):
     get = Mock(side_effect=[http_response(404), http_response(200, {}), http_response(400)])
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
     with pytest.raises(RuntimeError, match="400"):
         RecreationClient.get_permit_availability(PERMIT_ID, START, END)
     assert get.call_count == 3
@@ -107,7 +107,7 @@ def test_inyo_month_error_does_not_return_partial_availability(monkeypatch):
 
 def test_availability_api_error_does_not_trigger_fallback(monkeypatch):
     get = Mock(return_value=http_response(503))
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
     with pytest.raises(RuntimeError, match="503"):
         RecreationClient.get_permit_availability(PERMIT_ID, START, END)
     assert get.call_count == 1
@@ -222,6 +222,7 @@ def mock_services(monkeypatch):
     monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
     monkeypatch.setenv("CONFIG_BUCKET", "configs")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", WEBHOOK_SECRET)
     monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "42")
     telegram = Mock(return_value={"ok": True})
     monkeypatch.setattr(campsite_handler, "send_telegram_notification", telegram)
@@ -233,11 +234,18 @@ def mock_config(s3, searches):
     s3.get_object.side_effect = lambda **_: {"Body": io.BytesIO(json.dumps({"searches": searches}).encode())}
 
 
-def test_notify_user_sends_permit_links_and_saves_state(permit_search, permit_api, mock_services):
+def test_scheduled_check_sends_permit_links_and_saves_state(permit_search, permit_api, mock_services, monkeypatch):
     s3, telegram = mock_services
     mock_config(s3, [permit_search])
-    result = campsite_handler.process_search(permit_search)
-    assert campsite_handler.notify_user(result, {"_user_id": "42", "searches": [permit_search]}, "configs") == 1
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": "users/telegram_42.json"}]}
+    archive_expired_searches = campsite_handler.archive_expired_searches
+    monkeypatch.setattr(
+        campsite_handler, "archive_expired_searches", lambda config: archive_expired_searches(config, END)
+    )
+    response = campsite_handler.campsite_checker_handler({}, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["notifications_sent"] == 1
+    s3.put_object.assert_called_once()
     saved = json.loads(s3.put_object.call_args.kwargs["Body"])
     assert saved["searches"][0]["last_availability_state"]["site_count"] == 1
     message = telegram.call_args.args[2]
@@ -249,7 +257,7 @@ def test_notify_user_skips_empty_permit_alert(permit_search, permit_api, mock_se
     permit_api.return_value = {}
     result = campsite_handler.process_search(permit_search)
     assert result["available_count"] == 0
-    assert campsite_handler.notify_user(result, {"_user_id": "42", "searches": [permit_search]}) == 0
+    assert campsite_handler.notify_user(result, {"_user_id": "42", "searches": [permit_search]}, permit_search) == 0
     telegram.assert_not_called()
 
 
@@ -280,7 +288,10 @@ def test_parse_permit_input(raw, expected):
 
 
 def telegram_event(text):
-    return {"body": json.dumps({"message": {"chat": {"id": 42}, "from": {"id": 42}, "text": text}})}
+    return {
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET},
+        "body": json.dumps({"message": {"chat": {"id": 42}, "from": {"id": 42}, "text": text}}),
+    }
 
 
 @pytest.mark.parametrize(("command", "name", "resource", "divisions"), [

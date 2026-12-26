@@ -40,7 +40,7 @@ def test_scheduled_mixed_only_alert_has_legs_without_counting_them_as_sites(
         "_user_id": "123",
         "searches": [dict(search, last_availability_state={"has_sites": True, "site_count": 2})],
     }
-    assert handler.notify_user(result, user) == 1
+    assert handler.notify_user(result, user, user["searches"][0]) == 1
     assert result["notification_reason"] == "new_mixed_site_plans"
     message = notify.call_args.args[2]
     assert "1 mixed-site plan(s) available in Test: Park" in message
@@ -81,6 +81,10 @@ def test_manual_check_sends_mixed_plan_details(search, monkeypatch):
         handler, "archive_expired_searches", lambda config: archive_expired_searches(config, date(2026, 7, 2))
     )
     monkeypatch.setattr(handler, "load_user_config", Mock(return_value={"searches": [search]}))
+    is_search_expired = handler.is_search_expired
+    monkeypatch.setattr(
+        handler, "is_search_expired", lambda search, _: is_search_expired(search, date(2026, 7, 1))
+    )
     notify = Mock()
     monkeypatch.setattr(handler, "send_telegram_notification", notify)
     response = handler.lambda_handler({

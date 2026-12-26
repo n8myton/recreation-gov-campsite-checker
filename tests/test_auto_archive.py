@@ -105,11 +105,11 @@ def assert_config_archived(config, s3):
     datetime.fromisoformat(archived["archived_at"])
 
 
-def test_scheduled_handler_archives_before_checking_and_notifies(runtime):
+def test_scheduled_handler_skips_expired_searches_and_notifies_after_saving(runtime):
     config, s3, park, send = runtime
 
     def check_park(*args, **kwargs):
-        assert_config_archived(config, s3)
+        s3.put_object.assert_not_called()
         return None, None, {}, "Park"
 
     park.side_effect = check_park
@@ -133,6 +133,30 @@ def test_scheduled_handler_archives_before_checking_and_notifies(runtime):
     assert "Expired &lt;trip&gt; &amp; friends" in text
     expired = config["searches"][0]
     assert f"{expired['start_date']} to {expired['end_date']}" in text
+
+
+def test_scheduled_handler_saves_archive_and_changed_mixed_state_together(runtime, monkeypatch):
+    config, s3, park, send = runtime
+    config["notification_settings"] = {"telegram_enabled": False}
+    config["searches"][1]["last_availability_state"] = {"has_sites": True, "site_count": 1}
+    monkeypatch.setattr(checker, "generate_human_output", Mock(return_value=(
+        "🏕 Park: 1 site(s) available; 1 mixed-site plan(s) available", True
+    )))
+
+    response = checker.campsite_checker_handler({}, None)
+
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["archived_searches"] == 1
+    park.assert_called_once()
+    assert s3.get_object.call_count == 2
+    s3.put_object.assert_called_once()
+    saved = json.loads(s3.put_object.call_args.kwargs["Body"])
+    active, = saved["searches"]
+    assert active["last_availability_state"]["has_mixed_site_plans"] is True
+    assert active["last_availability_state"]["site_count"] == 1
+    archived, = saved["archived_searches"]
+    assert archived["name"] == config["searches"][0]["name"]
+    send.assert_not_called()
 
 
 @pytest.mark.parametrize("reason", ["disabled", "no token", "delivery failed", "save failed"])
