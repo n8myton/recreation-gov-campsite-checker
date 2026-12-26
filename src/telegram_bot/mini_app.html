@@ -686,7 +686,7 @@
       first = name === 'next-weekend' ? friday + 7 * day : Math.max(now, friday);
       last = (name === 'next-weekend' ? first : friday) + 2 * day;
     } else {
-      last = now + Number(name) * day;
+      last = now + (Number(name) - (kind === 'permit' ? 1 : 0)) * day;
     }
     start.value = iso(first);
     end.value = iso(last);
@@ -712,7 +712,9 @@
     const id = directId(permitInput.value.trim(), 'permit');
     setAutoName(permit ? (id ? 'Permit #' + id : '') : selected?.name || '');
     notice('form-error');
-    dateSummary();
+    const preset = presets.find((control) => control.getAttribute('aria-pressed') === 'true');
+    if (preset) setPreset(preset.dataset.preset);
+    else dateSummary();
   }
 
   campground.addEventListener('input', lookup);
