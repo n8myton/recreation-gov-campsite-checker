@@ -233,7 +233,7 @@ def update_search_availability_state(bucket_name, user_id, search_name, new_stat
     return save_user_config(bucket_name, user_id, config)
 
 def is_search_expired(search_config, reference_date=None):
-    """Return whether the search's checkout date has arrived or passed."""
+    """Return whether the search's checkout date has passed."""
     try:
         end_date = datetime.strptime(search_config.get('end_date'), '%Y-%m-%d').date()
     except (TypeError, ValueError):
@@ -245,7 +245,7 @@ def is_search_expired(search_config, reference_date=None):
         today = reference_date
     else:
         today = datetime.now().date()
-    return end_date <= today
+    return end_date < today
 
 def archive_expired_searches(user_config, reference_date=None):
     """Move expired searches out of the active list."""

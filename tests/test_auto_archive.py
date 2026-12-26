@@ -13,7 +13,7 @@ import telegram_handler as telegram
     ("search", "expired"),
     [
         ({"end_date": "2025-07-02"}, False),
-        ({"end_date": "2025-07-01"}, True),
+        ({"end_date": "2025-07-01"}, False),
         ({"end_date": "2025-06-30"}, True),
         ({}, False),
         ({"end_date": "2025-06-31"}, False),
@@ -29,20 +29,23 @@ def test_is_search_expired(search, expired, reference_date):
 def test_archive_expired_searches_keeps_history_and_active_order():
     active = {"name": "Future", "end_date": "2025-07-02"}
     invalid = {"name": "Invalid", "end_date": "invalid", "enabled": True}
-    past = {"name": "Past", "end_date": "2025-06-30", "enabled": False}
+    past = {"name": "Past", "end_date": "2025-06-30", "enabled": True}
+    past_disabled = {"name": "Past disabled", "end_date": "2025-06-29", "enabled": False}
     today = {"name": "Today", "end_date": "2025-07-01", "enabled": True}
     previous = {"name": "Previous", "archived_at": "2025-06-28T18:30:00"}
-    config = {"searches": [past, active, today, invalid], "archived_searches": [previous]}
+    config = {"searches": [past, active, today, past_disabled, invalid], "archived_searches": [previous]}
 
-    assert checker.archive_expired_searches(config, date(2025, 7, 1)) == [past, today]
-    assert config["searches"] == [active, invalid]
-    assert config["archived_searches"] == [previous, past, today]
+    assert checker.archive_expired_searches(config, date(2025, 7, 1)) == [past, past_disabled]
+    assert config["searches"] == [active, today, invalid]
+    assert today["enabled"] is True
+    assert "archived_at" not in today
+    assert config["archived_searches"] == [previous, past, past_disabled]
     assert previous["archived_at"] == "2025-06-28T18:30:00"
-    for search in (past, today):
+    for search in (past, past_disabled):
         assert search["enabled"] is False
         datetime.fromisoformat(search["archived_at"])
     assert checker.archive_expired_searches(config, date(2025, 7, 1)) == []
-    assert config["archived_searches"] == [previous, past, today]
+    assert config["archived_searches"] == [previous, past, past_disabled]
 
 
 @pytest.mark.parametrize("config", [{}, {"searches": []}, {"searches": [{"end_date": "2025-07-02"}]}])
