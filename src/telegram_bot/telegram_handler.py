@@ -11,6 +11,7 @@ import os
 import boto3
 from datetime import datetime, timedelta
 import re
+from mini_app import handle_mini_app_request, mini_app_route
 
 # Load environment variables when running locally
 try:
@@ -124,7 +125,43 @@ def parse_park_input(park_input):
     # Park names are not supported - only numeric IDs and URLs
     return None
 
-def handle_start_command(chat_id, bot_token):
+def get_mini_app_url(event):
+    url = os.environ.get('MINI_APP_URL')
+    if url:
+        return url
+    request_context = event.get('requestContext') or {}
+    headers = {key.lower(): value for key, value in (event.get('headers') or {}).items()}
+    host = request_context.get('domainName') or headers.get('host') or ''
+    if not re.fullmatch(r'[A-Za-z0-9.-]+(?::[0-9]+)?', host):
+        return None
+    stage = request_context.get('stage')
+    return f"https://{host}/{urllib.parse.quote(stage, safe='')}" if stage and stage != '$default' else f"https://{host}/"
+
+
+def set_chat_menu_button(chat_id, bot_token, mini_app_url):
+    data = {
+        "chat_id": chat_id,
+        "menu_button": json.dumps({
+            "type": "web_app",
+            "text": "Search Manager",
+            "web_app": {"url": mini_app_url},
+        }),
+    }
+    url = f"https://api.telegram.org/bot{bot_token}/setChatMenuButton"
+    try:
+        with urllib.request.urlopen(url, data=urllib.parse.urlencode(data).encode(), timeout=3):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
+def mini_app_keyboard(mini_app_url):
+    return {"inline_keyboard": [[{
+        "text": "🏕️ Open Search Manager", "web_app": {"url": mini_app_url},
+    }]]} if mini_app_url else None
+
+
+def handle_start_command(chat_id, bot_token, mini_app_url=None):
     """Handle /start command"""
     welcome_message = """🏕️ *Welcome to Campsite Bot!*
 
@@ -145,7 +182,15 @@ I'll help you monitor recreation.gov campsites and notify you when sites become 
 3. You'll get notified here when sites are found!
 
 Let's find you some campsites! 🎉"""
-    
+
+    if mini_app_url:
+        welcome_message = welcome_message.replace(
+            "*Available Commands:*", "*Available Commands:*\n• `/app` - Open the Search Manager"
+        ).replace(
+            "Use `/add` to create your first search",
+            "Tap *Open Search Manager* below to create your first search",
+        )
+        return send_telegram_notification(chat_id, welcome_message, bot_token, mini_app_keyboard(mini_app_url))
     return send_telegram_notification(chat_id, welcome_message, bot_token)
 
 def handle_add_command(chat_id, message_text, bot_token, bucket_name, user_id):
@@ -538,8 +583,6 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
             'telegram_bot_token': bot_token
         }
         
-        print(f"🔍 DEBUG: Lambda payload: {json.dumps(payload, indent=2)}")
-        
         response = lambda_client.invoke(
             FunctionName='campbot',  # Your existing campsite checking Lambda
             Payload=json.dumps(payload)
@@ -595,6 +638,12 @@ def telegram_bot_handler(event, context):
                 "statusCode": 500,
                 "body": json.dumps({"error": "CONFIG_BUCKET not set"})
             }
+
+        method, action, _ = mini_app_route(event)
+        if method in ('GET', 'OPTIONS') or (method == 'POST' and action is not None):
+            return handle_mini_app_request(
+                event, bot_token, bucket_name, load_user_config, save_user_config, handle_manual_check_request
+            )
         
         # Parse Telegram webhook
         if 'body' not in event:
@@ -616,8 +665,21 @@ def telegram_bot_handler(event, context):
         print(f"Received message from user {user_id}: {text}")
         
         # Handle commands
-        if text.startswith('/start'):
-            handle_start_command(chat_id, bot_token)
+        if text.startswith(('/start', '/help', '/app')):
+            mini_app_url = get_mini_app_url(event) if chat_id == user_id else None
+            if text.startswith('/app'):
+                if mini_app_url:
+                    send_telegram_notification(
+                        chat_id, "Set up and manage campsite alerts below.", bot_token, mini_app_keyboard(mini_app_url)
+                    )
+                else:
+                    unavailable = ("The Search Manager isn't available yet." if chat_id == user_id else
+                                   "Open the search manager in a private chat with this bot.")
+                    send_telegram_notification(chat_id, unavailable, bot_token)
+            else:
+                handle_start_command(chat_id, bot_token, mini_app_url)
+            if mini_app_url:
+                set_chat_menu_button(chat_id, bot_token, mini_app_url)
         elif text.startswith('/add'):
             handle_add_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/list'):
@@ -630,8 +692,6 @@ def telegram_bot_handler(event, context):
             handle_delete_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/check'):
             handle_manual_check_request(chat_id, bot_token, bucket_name, user_id)
-        elif text.startswith('/help'):
-            handle_start_command(chat_id, bot_token)  # Same as start
         else:
             # Unknown command
             help_message = """❓ *Unknown Command*

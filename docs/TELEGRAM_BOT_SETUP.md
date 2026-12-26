@@ -35,6 +35,25 @@ aws apigateway get-rest-apis
 
 Your webhook URL will be: `https://YOUR_API_ID.execute-api.REGION.amazonaws.com/prod`
 
+### Enable the Telegram Search Manager
+
+Deploy the Telegram Lambda with `make package-telegram`, then configure
+API Gateway to send both `GET` and `POST` on the Mini App URL to the
+same Lambda using a proxy integration. Redeploy the API stage after adding
+the `GET` route. The page and its API use the same URL, so no separate
+web host is required. If the Mini App is not served at the stage root
+(for example, a custom domain or a `/telegram-webhook` route), set the
+Lambda's `MINI_APP_URL` environment variable to the full public HTTPS URL.
+
+After deployment, send `/app` to the bot in a private chat and tap **Open
+Search Manager**. Set up or edit searches there; availability alerts still
+arrive as messages from the bot.
+
+To try the form locally without Telegram or AWS, run
+`python3 src/telegram_bot/local_dev_server.py --demo` and visit
+`http://127.0.0.1:8080`. The demo uses live campground lookup and stores
+sample searches and edits in memory. It does not send alerts.
+
 ### Configure Telegram Webhook
 
 ```bash
