@@ -204,10 +204,15 @@ def test_process_search_preserves_campsite_behavior(monkeypatch, search_type):
 def test_should_notify_uses_explicit_permit_count(permit_search, permit_api, monkeypatch):
     extract = Mock(side_effect=AssertionError("permit output should not be parsed for campsite counts"))
     monkeypatch.setattr(campsite_handler, "extract_site_count_from_output", extract)
+    monkeypatch.setattr(campsite_handler, "_parse_availability_summary", extract)
     result = campsite_handler.process_search(permit_search)
     notify, reason, state = campsite_handler.should_notify_availability_change(result, None)
     assert (notify, reason, state["site_count"]) == (True, "first_availability_found", 1)
     notify, reason, _ = campsite_handler.should_notify_availability_change(result, state)
+    assert (notify, reason) == (False, "availability_unchanged")
+    notify, reason, _ = campsite_handler.should_notify_availability_change(
+        result, {"has_sites": True, "site_count": 0},
+    )
     assert (notify, reason) == (False, "availability_unchanged")
 
 
@@ -247,8 +252,12 @@ def test_notify_user_skips_empty_permit_alert(permit_search, permit_api, mock_se
     telegram.assert_not_called()
 
 
-def test_manual_check_sends_permit_links(permit_search, permit_api, mock_services):
+def test_manual_check_sends_permit_links(permit_search, permit_api, mock_services, monkeypatch):
     s3, telegram = mock_services
+    archive_expired_searches = campsite_handler.archive_expired_searches
+    monkeypatch.setattr(
+        campsite_handler, "archive_expired_searches", lambda config: archive_expired_searches(config, END)
+    )
     mock_config(s3, [permit_search])
     response = campsite_handler.handle_manual_check(
         {"user_id": "42", "telegram_chat_id": 42, "telegram_bot_token": "test-token"}, None,

@@ -9,19 +9,18 @@ import os
 import tempfile
 from datetime import datetime
 
+from telegram_handler import parse_park_input
+
 def test_command_parsing():
     """Test command parsing logic"""
     print("🧪 TESTING COMMAND PARSING")
     print("=" * 40)
     
-    # Test park ID parsing
-    from telegram_bot_handler import parse_park_input
-    
     test_cases = [
         ("232448", "232448", "Direct park ID"),
         ("https://www.recreation.gov/camping/campgrounds/232448", "232448", "Recreation.gov URL"),
-        ("yosemite valley", "232448", "Park name lookup"),
-        ("joshua tree", "232472", "Park name lookup"),
+        ("yosemite valley", None, "Unsupported park name"),
+        ("joshua tree", None, "Unsupported park name"),
         ("invalid park", None, "Invalid park name")
     ]
     
@@ -29,6 +28,7 @@ def test_command_parsing():
         result = parse_park_input(input_val)
         status = "✅" if result == expected else "❌"
         print(f"   {status} {description}: '{input_val}' → {result}")
+        assert result == expected
     print()
 
 def test_user_config_structure():

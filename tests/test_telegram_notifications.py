@@ -10,13 +10,6 @@ import urllib.parse
 import os
 from datetime import datetime
 
-# Load environment variables
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
-
 def send_telegram_message(chat_id, message, bot_token, parse_mode="Markdown"):
     """Send a message via Telegram Bot API"""
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -222,6 +215,12 @@ If you can see this, the bot messaging is working perfectly! ✅"""
         print(f"❌ Exception: {e}")
 
 if __name__ == "__main__":
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+
     print("📱 TELEGRAM NOTIFICATION TESTING")
     print("=" * 50)
     
