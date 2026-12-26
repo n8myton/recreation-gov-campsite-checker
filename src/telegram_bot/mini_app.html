@@ -682,11 +682,12 @@
     let first = now, last;
     if (name === 'this-weekend' || name === 'next-weekend') {
       const weekday = new Date(now).getUTCDay();
-      if (weekday === 0 && name === 'this-weekend') {
-        last = now + (kind === 'permit' ? 0 : day);
+      const permitSunday = weekday === 0 && kind === 'permit';
+      if (permitSunday && name === 'this-weekend') {
+        last = now;
       } else {
         const friday = now + (weekday === 6 ? -1 : (5 - weekday + 7) % 7) * day;
-        const weekend = name === 'next-weekend' && weekday !== 0 ? friday + 7 * day : friday;
+        const weekend = name === 'next-weekend' && !permitSunday ? friday + 7 * day : friday;
         first = Math.max(now, weekend);
         last = weekend + 2 * day;
       }
