@@ -7,132 +7,412 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --page: var(--tg-theme-secondary-bg-color, #eef3ed);
+      --page: var(--tg-theme-secondary-bg-color, #f4f6f4);
       --card: var(--tg-theme-bg-color, #fff);
-      --ink: var(--tg-theme-text-color, #162923);
-      --muted: var(--tg-theme-hint-color, #516860);
-      --accent: var(--tg-theme-button-color, #245c48);
+      --ink: var(--tg-theme-text-color, #172d25);
+      --muted: color-mix(in srgb, var(--tg-theme-hint-color, #51685e) 72%, var(--ink));
+      --accent: var(--tg-theme-button-color, #1b6b4f);
       --on-accent: var(--tg-theme-button-text-color, #fff);
-      --line: color-mix(in srgb, var(--ink) 15%, var(--card));
-      font: 16px/1.45 system-ui, sans-serif;
-      background: var(--page);
+      --line: color-mix(in srgb, var(--ink) 13%, var(--card));
+      --subtle: color-mix(in srgb, var(--ink) 5%, var(--card));
+      --tint: color-mix(in srgb, var(--accent) 12%, var(--card));
+      --accent-ink: color-mix(in srgb, var(--accent) 54%, var(--ink));
+      --danger: var(--tg-theme-destructive-text-color, #a2333d);
+      color-scheme: light;
+      font: 16px/1.45 system-ui, -apple-system, sans-serif;
       color: var(--ink);
+      background: var(--page);
     }
-    * { box-sizing: border-box; }
-    body { margin: 0; }
-    main { width: min(100%, 38rem); margin: auto; padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); }
-    .hero { background: var(--accent); color: var(--on-accent); padding: 24px; border-radius: 22px; }
-    .hero p { margin: 6px 0 0; }
-    .eyebrow { font-weight: 700; font-size: .72rem; letter-spacing: .13em; text-transform: uppercase; }
-    h1, h2, h3, p { margin: 0; }
-    h1 { font-size: clamp(1.65rem, 7vw, 2.25rem); letter-spacing: -.04em; }
-    h2 { font-size: 1.27rem; }
-    h3 { font-size: 1.05rem; overflow-wrap: anywhere; }
-    .tabs { display: flex; gap: 5px; background: var(--card); padding: 5px; border-radius: 13px; margin: 16px 0; border: 1px solid var(--line); }
-    button { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 9px; padding: 9px 12px; font: inherit; font-weight: 650; cursor: pointer; min-height: 44px; }
-    .tabs button { flex: 1; border: 0; color: var(--muted); }
-    .tabs button[aria-selected="true"], .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-    button:disabled { opacity: .55; cursor: default; }
-    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .hero, .panel { overflow-wrap: anywhere; }
-    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
-    .section-heading, .card-heading, .actions, .badges { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-    .section-heading, .card-heading { justify-content: space-between; }
-    .list { display: grid; gap: 10px; margin-top: 12px; }
-    .muted, .hint { color: var(--muted); font-size: .875rem; }
-    .badge { background: var(--page); padding: 3px 8px; border-radius: 20px; font-weight: 650; font-size: .75rem; }
-    .active { color: var(--on-accent); background: var(--accent); }
-    .badges, .actions { margin-top: 10px; }
-    .empty { border: 1px dashed var(--line); text-align: center; }
-    .empty p { margin: 4px 0 12px; }
-    form { display: grid; gap: 14px; }
-    label { display: grid; gap: 4px; font-size: .9rem; font-weight: 650; }
-    input:not([type="checkbox"]) { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--card); padding: 8px; font: inherit; font-size: 16px; }
-    .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .checkbox { display: flex; align-items: center; min-height: 44px; }
-    input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
-    .results { display: grid; max-height: 14rem; overflow: auto; }
-    .result { display: grid; text-align: left; border-radius: 0; }
-    .result + .result { border-top: 0; }
-    .result .muted { font-weight: 400; }
-    .notice { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
-    .toast { position: fixed; z-index: 1; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 28px); background: var(--accent); color: var(--on-accent); border-radius: 20px; padding: 9px 16px; box-shadow: 0 3px 16px #0003; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
+    body { margin: 0; }
+    main {
+      width: min(100%, 38rem); margin: auto;
+      padding: max(16px, env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px))
+        max(16px, env(safe-area-inset-right), var(--tg-content-safe-area-inset-right, 0px))
+        max(24px, env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px))
+        max(16px, env(safe-area-inset-left), var(--tg-content-safe-area-inset-left, 0px));
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.16; letter-spacing: -.035em; overflow-wrap: anywhere; }
+    h1 { font-size: clamp(1.9rem, 7vw, 2.6rem); }
+    h2 { font-size: 1.5rem; }
+    h3 { font-size: 1.12rem; }
+    button, input { font: inherit; color: inherit; }
+    button {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px;
+      background: var(--card); cursor: pointer; font-size: .83rem; font-weight: 700;
+    }
+    button:disabled { opacity: .55; cursor: default; }
+    @media (hover: hover) {
+      button:not(:disabled):hover { filter: brightness(.95); }
+    }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .hero :focus-visible { outline-color: #deffe0; }
+    a { color: var(--accent-ink); text-underline-offset: .2em; }
+    .icon { width: 18px; height: 18px; flex: none; vertical-align: middle; }
+    .hero {
+      position: relative; isolation: isolate; overflow: hidden; display: grid; gap: 9px;
+      border-radius: 24px; padding: 19px;
+      background: linear-gradient(125deg, #10382d, #1b5e46); color: #f5fff7;
+      box-shadow: 0 5px 16px #123b2626;
+    }
+    .terrain {
+      position: absolute; z-index: -1; inset: 0 0 auto auto; width: min(66%, 290px); height: 100%;
+      color: #d3f9c9; opacity: .24; pointer-events: none;
+    }
+    .eyebrow {
+      display: flex; align-items: center; gap: 7px; color: var(--accent-ink);
+      font-size: .68rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase;
+    }
+    .hero .eyebrow { color: #c9eacb; }
+    .hero p { color: #e1efe5; font-size: .88rem; max-width: 26ch; }
+    .hero-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+    .summary {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px;
+      background: #071d1560; border: 1px solid #f5fff74a; border-radius: 999px;
+      font-size: .75rem; font-weight: 700;
+    }
+    .summary::before, .status.active::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #a9e7a9; flex: none; }
+    #check { color: #15392a; background: #e0f3d8; border-color: transparent; }
+    .segments {
+      display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line);
+      border-radius: 15px; background: var(--subtle);
+    }
+    nav.segments { margin: 15px 0 18px; }
+    .segments button { flex: 1; border-color: transparent; background: transparent; color: var(--muted); }
+    .segments button[aria-pressed="true"] {
+      color: var(--ink); border-color: var(--line); background: var(--card); box-shadow: 0 1px 4px #10281812;
+    }
+    .count { border-radius: 999px; padding: 1px 7px; color: var(--accent-ink); background: var(--tint); font-size: .7rem; }
+    .section-intro { display: grid; gap: 6px; margin-bottom: 12px; }
+    .muted { color: var(--muted); font-size: .83rem; }
+    .filters { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 12px; }
+    .filters button, .presets button { border-radius: 999px; }
+    .filters button[aria-pressed="true"], .presets button[aria-pressed="true"] {
+      background: var(--tint); color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+    }
+    .stack, form { display: grid; gap: 10px; }
+    .panel {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      padding: 14px; box-shadow: 0 2px 7px #1533220a;
+    }
+    .search-card { display: grid; gap: 9px; }
+    .card-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 9px; }
+    .card-heading h3 { margin: 2px 0 3px; }
+    .card-icon {
+      display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px;
+      color: var(--accent-ink); background: var(--tint);
+    }
+    .permit-icon { color: var(--ink); background: color-mix(in srgb, #b58c43 20%, var(--card)); }
+    .status, .chip {
+      display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+      padding: 4px 8px; background: var(--subtle); color: var(--muted);
+      font-size: .72rem; font-weight: 680; overflow-wrap: anywhere;
+    }
+    .status.active { background: var(--tint); color: var(--accent-ink); }
+    .status.active::before { background: #2e9a60; }
+    .status.paused { background: color-mix(in srgb, #b58c43 19%, var(--card)); color: var(--ink); }
+    .dates-line { display: flex; align-items: center; gap: 7px; font-size: .84rem; font-weight: 670; }
+    .dates-line .icon { color: var(--muted); width: 15px; }
+    .chips, .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+    .links { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: .76rem; }
+    .links a { display: inline-flex; gap: 4px; align-items: center; min-height: 26px; }
+    .links .icon { width: 13px; height: 13px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; }
+    .actions button { padding-inline: 9px; }
+    .actions button:last-child { margin-inline-start: auto; }
+    .actions button[aria-pressed="true"] { background: var(--tint); color: var(--accent-ink); }
+    .danger-text { color: var(--danger); }
+    .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+    .empty { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 26px 14px; }
+    .empty .card-icon { width: 52px; height: 52px; border-radius: 16px; }
+    .empty .icon { width: 25px; height: 25px; }
+    .form-section { display: grid; gap: 10px; }
+    .form-section h3 { display: flex; gap: 7px; align-items: center; }
+    .form-section h3 .icon { color: var(--accent-ink); }
+    label { display: grid; gap: 4px; font-weight: 680; font-size: .83rem; min-width: 0; }
+    input:not([type="checkbox"]) {
+      display: block; width: 100%; min-width: 0; height: 46px; padding: 8px 10px;
+      border: 1px solid var(--line); border-radius: 11px; background: var(--card); color: var(--ink);
+      font-size: 1rem;
+    }
+    input::placeholder { color: var(--muted); }
+    .input-row { position: relative; }
+    .input-row input { padding-inline-end: 48px; }
+    .input-row button { position: absolute; inset: 1px 1px 1px auto; min-width: 44px; border: 0; background: transparent; }
+    .input-row input::-webkit-search-cancel-button { display: none; }
+    .lookup-status { display: flex; gap: 7px; align-items: center; }
+    .lookup-status .spinner { color: var(--accent-ink); }
+    .result {
+      width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: start;
+      overflow-wrap: anywhere; background: var(--subtle); padding: 9px 10px;
+    }
+    .result .muted { display: block; font-size: .75rem; font-weight: 500; }
+    .selected-park {
+      display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: var(--tint);
+    }
+    .selected-park div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    input[type="date"] { appearance: none; }
+    input[type="date"]::-webkit-date-and-time-value { text-align: start; }
+    .date-pill { justify-self: start; }
+    .presets button { padding-inline: 9px; font-size: .75rem; }
+    .option {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      border-top: 1px solid var(--line); min-height: 48px; padding-top: 7px; cursor: pointer;
+    }
+    .option .muted { display: block; font-size: .75rem; font-weight: 500; }
+    .option input[type="checkbox"] {
+      appearance: none; position: relative; flex: none; width: 42px; height: 25px; margin: 0;
+      border: 1px solid var(--line); border-radius: 999px; background: var(--subtle); cursor: pointer;
+    }
+    .option input::before {
+      content: ""; position: absolute; width: 17px; height: 17px; inset: 3px auto auto 3px;
+      border-radius: 50%; background: var(--muted);
+    }
+    .option input:checked { background: var(--accent); }
+    .option input:checked::before { inset-inline: auto 3px; background: var(--on-accent); }
+    .stepper { display: flex; gap: 5px; align-items: center; }
+    .stepper button { min-width: 44px; font-size: 1.15rem; }
+    .stepper input { appearance: textfield; text-align: center; }
+    .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { appearance: none; }
+    #save { min-height: 49px; }
+    .notice {
+      margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 10px;
+      background: var(--card); color: var(--danger); padding: 9px 11px; font-size: .83rem; overflow-wrap: anywhere;
+    }
+    .toast {
+      position: fixed; bottom: max(18px, env(safe-area-inset-bottom), var(--tg-content-safe-area-inset-bottom, 0px));
+      left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px);
+      padding: 10px 14px; border-radius: 12px; background: var(--ink); color: var(--card); font-size: .83rem;
+      box-shadow: 0 4px 13px #10291e30; z-index: 2;
+    }
+    dialog { width: min(calc(100% - 32px), 24rem); color: var(--ink); overflow-wrap: anywhere; }
+    dialog::backdrop { background: #071b15a6; }
+    dialog p { margin-top: 9px; }
+    dialog form { display: flex; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+    .spinner {
+      width: 15px; height: 15px; flex: none; border: 2px solid currentColor; border-right-color: transparent;
+      border-radius: 50%; animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(1turn); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+    .radar-toolbar, .radar-card, .calendar, .available { display: grid; gap: 10px; }
+    .radar-toolbar { margin-bottom: 12px; }
+    .radar-top, .calendar-top, .site-top { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+    .radar-top h3 { margin-bottom: 3px; }
+    .radar-top .chip { border-radius: 10px; text-align: center; }
+    .radar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .radar-actions button:last-child:not(:first-child) { margin-inline-start: auto; }
+    .day-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+    .day-grid button { padding: 4px 0; min-width: 0; border-radius: 8px; }
+    .day-tile { display: grid; gap: 0; text-align: center; line-height: 1.18; background: var(--subtle); color: var(--muted); }
+    .day-tile span { font-size: .64rem; }
+    .day-tile strong { font-size: .88rem; }
+    .day-tile.some { background: color-mix(in srgb, #c9943b 24%, var(--card)); color: var(--ink); }
+    .day-tile.many { background: color-mix(in srgb, #4da976 26%, var(--card)); color: var(--ink); }
+    .day-tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .site-list { display: grid; gap: 6px; }
+    .site-row { padding: 8px 10px; background: var(--subtle); border-radius: 10px; }
+    .site-row p { margin-top: 3px; }
+    .book { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; font-size: .8rem; font-weight: 750; }
+    .available { border-top: 1px solid var(--line); padding-top: 9px; }
+    .calendar-top button { min-width: 44px; }
+    .calendar .day-grid > span { text-align: center; color: var(--muted); font-size: .7rem; }
+    .calendar-day.weekend { background: var(--subtle); }
+    .calendar-day.in-range { background: var(--tint); color: var(--accent-ink); }
+    .calendar-day[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+    .calendar-day:disabled { opacity: .4; }
+    @media (max-width: 355px) { nav.segments button { padding-inline: 5px; } }
   </style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" hidden>
+  <symbol id="icon-tent" viewBox="0 0 24 24"><path d="m3 20 9-16 9 16H3Zm5 0 4-7 4 7M12 4l-1.5-2M12 4l1.5-2"/></symbol>
+  <symbol id="icon-mountain" viewBox="0 0 24 24"><path d="M2 20 10 5l5 9 2-4 5 10H2Zm5-9 3 2 3-2"/></symbol>
+  <symbol id="icon-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6 6-2Z"/></symbol>
+  <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></symbol>
+  <symbol id="icon-link" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m7 1v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/></symbol>
+  <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
+  <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
 <main>
   <header class="hero">
-    <p class="eyebrow">🏕️ Campsite Bot</p>
-    <h1>Campsite Search Manager</h1>
-    <p>Set up searches here. Get availability alerts in Telegram.</p>
+    <svg class="terrain" viewBox="0 0 300 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1">
+      <path d="M341 26C267-12 239 0 195 15s-35 47-53 61-71 4-88 44 18 65 106 44 52 48 174 34"/>
+      <path d="M339 38C263 0 243 10 205 24s-32 44-55 64-73 5-84 39 29 43 91 28 72 38 180 32"/>
+      <path d="M337 51C254 10 217 23 194 54s-23 52-67 54-62 21-43 33 61-10 96-2 53 41 155 35"/>
+      <path d="M334 64C278 32 230 31 208 56s-22 57-68 63-25 14-2 12 48-4 67 12 77 24 128 19"/>
+      <path d="M337 76C280 44 242 40 220 63s-40 55-20 65 64 30 134 23"/>
+      <path d="M335 88C282 58 245 49 227 73s-40 44-11 51 54 25 120 15"/>
+      <path d="M334 101C301 84 258 63 241 78s-31 34-4 40 48 22 95 9"/>
+    </svg>
+    <div class="eyebrow"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-compass"/></svg> CampBot · Search manager</div>
+    <h1>Campsite Watch</h1>
+    <p>Track campgrounds and permits for your next trip.</p>
+    <div class="hero-tools">
+      <span id="summary" class="summary" aria-live="polite">Loading searches…</span>
+      <button id="check" type="button" disabled><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-refresh"/></svg><span class="spinner" aria-hidden="true" hidden></span><span id="check-label">Check Now</span></button>
+    </div>
   </header>
-
-  <div class="tabs" role="tablist" aria-label="Search manager">
-    <button id="list-tab" type="button" role="tab" aria-controls="list-panel" aria-selected="true">My Searches</button>
-    <button id="new-tab" type="button" role="tab" aria-controls="new-panel" aria-selected="false">New Search</button>
-  </div>
-  <section id="list-panel" role="tabpanel" aria-labelledby="list-tab">
-    <div class="section-heading">
-      <h2>Saved searches</h2>
-      <button id="check" type="button" disabled>Check Now</button>
+  <nav class="segments" aria-label="Search manager">
+    <button id="explore-tab" type="button" aria-controls="explore-panel" aria-pressed="true">Explore</button>
+    <button id="list-tab" type="button" aria-controls="list-panel" aria-pressed="false">My Searches <span id="count" class="count" hidden></span></button>
+    <button id="new-tab" type="button" aria-controls="new-panel" aria-pressed="false"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><use href="#icon-plus"/></svg> New Search</button>
+  </nav>
+  <p id="check-error" class="notice" role="alert" hidden></p>
+  <section id="explore-panel" aria-labelledby="explore-heading">
+    <div class="section-intro">
+      <p class="eyebrow">Open soon</p>
+      <h2 id="explore-heading">Favorite places</h2>
+      <p class="muted">See which nights are open and find a site to book.</p>
+    </div>
+    <div class="panel radar-toolbar">
+      <div class="presets" role="group" aria-label="Availability timeframe">
+        <button type="button" data-weeks="2" aria-pressed="false">Next 2 Weeks</button>
+        <button type="button" data-weeks="4" aria-pressed="true">Next 4 Weeks</button>
+        <button type="button" data-weeks="6" aria-pressed="false">Next 6 Weeks</button>
+      </div>
+      <label class="option"><span>Weekends only<span class="muted">Show Friday and Saturday nights.</span></span><input id="radar-weekends" type="checkbox"></label>
+      <button id="favorite-add" type="button" aria-controls="favorite-picker" aria-expanded="false">＋ Add Favorite</button>
+      <div id="favorite-picker" class="stack" hidden>
+        <label>Find a campground<input id="favorite-query" type="search" placeholder="Name, Recreation.gov URL, or park ID"></label>
+        <p id="favorite-lookup-status" class="muted" role="status"></p>
+        <div id="favorite-options" class="stack"></div>
+      </div>
+    </div>
+    <p id="explore-error" class="notice" role="alert" hidden></p>
+    <div id="radar" class="stack" aria-live="polite"><p class="muted">Loading favorite places…</p></div>
+  </section>
+  <section id="list-panel" aria-labelledby="list-heading" hidden>
+    <div class="section-intro"><h2 id="list-heading">Saved searches</h2><p class="muted">Manage the trips you’re watching.</p></div>
+    <div id="filters" class="filters" role="group" aria-label="Filter searches" hidden>
+      <button type="button" data-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-filter="active" aria-pressed="false">Active</button>
+      <button type="button" data-filter="paused" aria-pressed="false">Paused</button>
+      <button type="button" data-filter="archived" aria-pressed="false" hidden>Archived</button>
     </div>
     <p id="list-error" class="notice" role="alert" hidden></p>
-    <div id="searches" class="list" aria-live="polite"><p class="muted">Loading searches…</p></div>
+    <div id="searches" class="stack"><p class="muted" role="status">Loading your searches…</p></div>
   </section>
-
-  <section id="new-panel" class="panel" role="tabpanel" aria-labelledby="new-tab" hidden>
+  <section id="new-panel" aria-labelledby="new-heading" hidden>
+    <div class="section-intro"><h2 id="new-heading">Create a search</h2><p class="muted">Choose where and when you’d like to go.</p></div>
     <form id="search-form">
-      <div>
-        <h2>Watch a campground</h2>
-        <p class="muted">Choose a campground and the dates you can travel.</p>
+      <div class="segments" role="group" aria-label="Search type">
+        <button type="button" data-kind="campground" aria-pressed="true">Campground</button>
+        <button type="button" data-kind="permit" aria-pressed="false">Wilderness Permit</button>
       </div>
-      <div>
-        <label for="campground">Campground</label>
-        <input type="search" id="campground" aria-describedby="campground-status" autocomplete="off" placeholder="e.g. Upper Pines">
-        <p class="hint" id="campground-status" aria-live="polite">Search by name, paste a Recreation.gov URL, or enter a park ID.</p>
-        <div class="results" id="results"></div>
+      <div id="campground-fields" class="panel form-section">
+        <h3><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><use href="#icon-tent"/></svg> Campground</h3>
+        <div id="campground-lookup" class="form-section">
+          <label for="campground">Find a campground</label>
+          <div class="input-row">
+            <input type="search" id="campground" aria-describedby="campground-status" autocomplete="off" placeholder="Name, Recreation.gov URL, or park ID">
+            <button id="clear-campground" type="button" aria-label="Clear campground" hidden><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><use href="#icon-close"/></svg></button>
+          </div>
+          <p class="muted lookup-status"><span id="lookup-spinner" class="spinner" aria-hidden="true" hidden></span><span id="campground-status" role="status">Search by name or use a Recreation.gov campground link.</span></p>
+          <div id="results" class="stack" hidden></div>
+        </div>
+        <div id="selected-park" class="selected-park" hidden>
+          <div><strong id="selected-name"></strong><p id="selected-details" class="muted"></p></div>
+          <button id="change-park" type="button">Change</button>
+        </div>
       </div>
-      <div class="dates">
-        <label>Check-in<input id="start-date" type="date" required></label>
-        <label>Check-out<input id="end-date" type="date" required></label>
+      <div id="permit-fields" class="panel form-section" hidden>
+        <h3><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><use href="#icon-mountain"/></svg> Wilderness permit</h3>
+        <label>Permit ID or Recreation.gov URL<input id="permit-id" type="text" placeholder="e.g. 233262" autocomplete="off"></label>
+        <label>Division IDs (optional)<input id="division-ids" type="text" placeholder="e.g. 123, 456" aria-describedby="division-hint" autocomplete="off"></label>
+        <p class="muted" id="division-hint">Separate IDs with commas. Leave blank to watch all divisions.</p>
+        <label>Group size<input id="group-size" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
       </div>
-      <p id="date-summary" class="hint" aria-live="polite">Choose dates to see the number of nights.</p>
-      <label>Consecutive nights <input id="nights" type="number" min="1" step="1" inputmode="numeric" placeholder="Entire date range"></label>
-      <label class="checkbox"><input id="weekends" type="checkbox"> Weekends only</label>
-      <div>
-        <label class="checkbox"><input id="allow-mixed-sites" type="checkbox" aria-describedby="mixed-sites-hint"> Allow splitting across sites</label>
-        <p class="hint" id="mixed-sites-hint">Match trips using different campsites on different nights.</p>
+      <div class="panel form-section">
+        <h3><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><use href="#icon-calendar"/></svg> Dates</h3>
+        <div class="presets" role="group" aria-label="Quick dates">
+          <button type="button" data-preset="this-weekend" aria-pressed="false">This Weekend</button>
+          <button type="button" data-preset="next-weekend" aria-pressed="false">Next Weekend</button>
+          <button type="button" data-preset="30" aria-pressed="false">Next 30 Days</button>
+          <button type="button" data-preset="60" aria-pressed="false">Next 60 Days</button>
+        </div>
+        <div class="calendar" aria-label="Date range calendar">
+          <div class="calendar-top">
+            <button id="prev-month" type="button" aria-label="Previous month">‹</button>
+            <strong id="calendar-month" aria-live="polite"></strong>
+            <button id="next-month" type="button" aria-label="Next month">›</button>
+          </div>
+          <div id="calendar-days" class="day-grid"></div>
+          <p id="calendar-hint" class="muted" role="status"></p>
+        </div>
+        <div class="dates">
+          <label><span id="start-label">Check-in</span><input id="start-date" type="date" required></label>
+          <label><span id="end-label">Check-out</span><input id="end-date" type="date" required></label>
+        </div>
+        <p id="date-summary" class="chip date-pill" role="status">Choose dates</p>
       </div>
-      <label>Search name<input id="name" type="text" placeholder="e.g. Yosemite getaway" required></label>
+      <div id="campground-options" class="panel form-section">
+        <h3>Campground options</h3>
+        <label for="nights">Consecutive nights</label>
+        <div class="stepper">
+          <button id="fewer-nights" type="button" aria-label="Fewer consecutive nights">−</button>
+          <input id="nights" type="number" min="1" step="1" inputmode="numeric" placeholder="Entire date range">
+          <button id="more-nights" type="button" aria-label="More consecutive nights">+</button>
+        </div>
+        <label class="option"><span>Weekends only<span class="muted">Watch Friday and Saturday nights.</span></span><input id="weekends" type="checkbox"></label>
+        <label class="option"><span>Allow splitting across sites<span class="muted">Match stays that use more than one campsite.</span></span><input id="allow-mixed-sites" type="checkbox"></label>
+      </div>
+      <div class="panel form-section">
+        <label>Search name<input id="name" type="text" placeholder="e.g. Yosemite getaway" required></label>
+      </div>
       <p id="form-error" class="notice" role="alert" hidden></p>
-      <button id="save" class="primary">Save Search</button>
+      <button id="save" class="primary" disabled><span class="spinner" aria-hidden="true" hidden></span><span id="save-label">Save Search</span></button>
     </form>
   </section>
   <p id="toast" class="toast" role="status" hidden></p>
+  <dialog id="delete-dialog" class="panel" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <h2 id="delete-title">Delete this search?</h2>
+    <p id="delete-description" class="muted"></p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="delete" class="danger-text">Delete Search</button>
+    </form>
+  </dialog>
 </main>
 
 <script>
   const telegram = window.Telegram?.WebApp;
-  telegram?.ready();
-  telegram?.expand();
+  const syncTheme = () => { document.documentElement.dataset.theme = telegram?.colorScheme || 'light'; };
+  syncTheme();
+  telegram?.onEvent?.('themeChanged', syncTheme);
+  telegram?.ready?.();
+  telegram?.expand?.();
 
   const get = (id) => document.getElementById(id);
-  const list = get('searches');
-  const form = get('search-form');
-  const campground = get('campground');
-  const campgroundStatus = get('campground-status');
-  const results = get('results');
-  const start = get('start-date');
-  const end = get('end-date');
-  const nights = get('nights');
-  const nameInput = get('name');
-  const check = get('check');
-  const save = get('save');
-  const campgroundHint = campgroundStatus.textContent;
+  const list = get('searches'), form = get('search-form'), campground = get('campground'), results = get('results');
+  const start = get('start-date'), end = get('end-date'), nights = get('nights'), weekends = get('weekends');
+  const check = get('check'), save = get('save'), nameInput = get('name'), permitInput = get('permit-id');
+  const filters = [...get('filters').querySelectorAll('button')];
+  const presets = [...form.querySelectorAll('[data-preset]')];
+  const campgroundHint = get('campground-status').textContent;
   const day = 86400000;
-  let searches = [], selected = null, autoName = '', demo = false, loaded = false, busy = false;
-  let lookupTimer, lookupVersion = 0, toastTimer;
+  const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const dateWithYear = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const weekdayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  let searches = [], archives = [], filter = 'all', kind = 'campground', selected = null, autoName = '';
+  let demo = false, loaded = false, busy = false, lookupTimer, lookupVersion = 0, toastTimer, pendingDelete;
+  let favorites = [], weeks = 4, radarVersion = 0, favoriteTimer, favoriteVersion = 0, favoriteBusy = false;
+  let calendarMonth, pickingEnd = false;
+  const checkedResults = new Map();
+  const starterParks = [
+    {id: '232447', name: 'Upper Pines', parent_name: 'Yosemite National Park', state: 'CA'},
+    {id: '232471', name: 'Jumbo Rocks', parent_name: 'Joshua Tree National Park', state: 'CA'},
+    {id: '233116', name: 'Kirk Creek', parent_name: 'Big Sur', state: 'CA'},
+    {id: '232445', name: 'Watchman', parent_name: 'Zion National Park', state: 'UT'},
+    {id: '232461', name: 'Lodgepole', parent_name: 'Sequoia National Park', state: 'CA'},
+  ];
 
   async function api(action, data, query = {}) {
     const response = await fetch('?' + new URLSearchParams({ api: action, ...query }), {
@@ -156,6 +436,19 @@
     return node;
   }
 
+  function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [key, value] of Object.entries({
+      class: 'icon', 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    })) svg.setAttribute(key, value);
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', '#icon-' + name);
+    svg.append(use);
+    return svg;
+  }
+
   function button(text, handler, className) {
     const control = element('button', text, className);
     control.type = 'button';
@@ -164,9 +457,9 @@
   }
 
   function show(tab, focus = false) {
-    for (const name of ['list', 'new']) {
+    for (const name of ['explore', 'list', 'new']) {
       const active = tab === name;
-      get(name + '-tab').setAttribute('aria-selected', active);
+      get(name + '-tab').setAttribute('aria-pressed', active);
       get(name + '-panel').hidden = !active;
     }
     if (focus) get(tab + '-tab').focus();
@@ -178,7 +471,12 @@
     node.hidden = !text;
   }
 
+  function feedback(style) {
+    try { telegram?.HapticFeedback?.notificationOccurred?.(style); } catch { /* Optional in Telegram clients. */ }
+  }
+
   function toast(text) {
+    feedback('success');
     notice('toast', text);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => notice('toast'), 3800);
@@ -188,191 +486,742 @@
     busy = value;
     check.disabled = busy || !searches.some((search) => search.enabled !== false);
     save.disabled = busy || !loaded;
-    list.querySelectorAll('button').forEach((control) => control.disabled = busy);
+    list.querySelectorAll('.actions button, .retry').forEach((control) => control.disabled = busy);
+  }
+
+  function loading(control, label, text, value) {
+    control.querySelector('.spinner').hidden = !value;
+    control.querySelector('svg')?.toggleAttribute('hidden', value);
+    get(label).textContent = text;
+  }
+
+  function quantity(count, noun) {
+    return count + ' ' + noun + (count === 1 ? '' : 's');
+  }
+
+  function dateRange(search, permit) {
+    const first = Date.parse(search.start_date), last = Date.parse(search.end_date);
+    if (!Number.isFinite(first) || !Number.isFinite(last)) return 'Dates not specified';
+    const differentYear = new Date(first).getUTCFullYear() !== new Date(last).getUTCFullYear();
+    const formatter = differentYear ? dateWithYear : dateFormat;
+    if (first === last) return formatter.format(first) + (permit ? ' · 1 day' : '');
+    const length = (last - first) / day;
+    return formatter.format(first) + ' – ' + formatter.format(last) +
+      ' · ' + (permit ? quantity(length + 1, 'day') : quantity(length, 'night'));
+  }
+
+  function resourceLinks(search, permit) {
+    const ids = permit && search.permits?.length ? search.permits : search.parks || [];
+    const links = element('div', undefined, 'links');
+    for (const id of ids) {
+      if (!/^[0-9]+$/.test(id)) continue;
+      const link = element('a', 'Recreation.gov #' + id);
+      link.href = 'https://www.recreation.gov/' + (permit ? 'permits/' : 'camping/campgrounds/') + id;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.append(icon('link'));
+      links.append(link);
+    }
+    return links;
+  }
+
+  function searchCard(search, archived) {
+    const permit = search.search_type === 'permit';
+    const active = search.enabled !== false;
+    const status = archived ? 'Archived' : active ? 'Active' : 'Paused';
+    const card = element('article', undefined, 'panel search-card');
+    const heading = element('div', undefined, 'card-heading');
+    const emblem = element('div', undefined, permit ? 'card-icon permit-icon' : 'card-icon');
+    emblem.append(icon(permit ? 'mountain' : 'tent'));
+    const title = element('div');
+    title.append(element('h3', search.name), element('p', permit ? 'Wilderness permit' : 'Campground', 'muted'));
+    heading.append(emblem, title, element('span', status, 'status ' + status.toLowerCase()));
+
+    const dates = element('p', undefined, 'dates-line');
+    dates.append(icon('calendar'), dateRange(search, permit));
+    const metadata = [];
+    if (permit) {
+      const ids = search.permits?.length ? search.permits : search.parks || [];
+      for (const id of ids) metadata.push('Permit #' + id);
+      metadata.push('Group of ' + (search.group_size || 1));
+      if (search.division_ids?.length) metadata.push('Divisions: ' + search.division_ids.join(', '));
+    } else if (search.nights) {
+      metadata.push(quantity(search.nights, 'night'));
+    }
+    if (search.weekends_only) metadata.push('Weekends only');
+    if (!permit && search.allow_mixed_sites) metadata.push('Split sites');
+    card.append(heading, dates);
+    const links = resourceLinks(search, permit);
+    if (links.children.length) card.append(links);
+    if (metadata.length) {
+      const chips = element('div', undefined, 'chips');
+      chips.append(...metadata.map((text) => element('span', text, 'chip')));
+      card.append(chips);
+    }
+    if (archived) {
+      card.append(element('p', 'Automatically archived after the search dates passed.', 'muted'));
+      return card;
+    }
+
+    const actions = element('div', undefined, 'actions');
+    actions.append(button(active ? 'Pause' : 'Resume', () => update('toggle', search.name)));
+    if (!permit) {
+      const split = button('Split sites', () => update('toggle_mixed_sites', search.name));
+      split.setAttribute('aria-pressed', Boolean(search.allow_mixed_sites));
+      actions.append(split, button('Check', () => runCheck(search.name)));
+    } else {
+      actions.append(button('Check', () => runCheck(search.name)));
+    }
+    actions.append(button('Delete', () => confirmDelete(search.name), 'danger-text'));
+    card.append(actions);
+    for (const result of checkedResults.get(search.name) || []) card.append(availabilityPanel(result, false));
+    return card;
   }
 
   function render() {
+    const active = searches.filter((search) => search.enabled !== false);
+    const paused = searches.filter((search) => search.enabled === false);
+    get('summary').textContent = active.length + ' active · ' + paused.length + ' paused';
+    notice('count', String(searches.length));
+    get('filters').hidden = !searches.length && !archives.length;
+    for (const control of filters) {
+      control.setAttribute('aria-pressed', control.dataset.filter === filter);
+      if (control.dataset.filter === 'archived') {
+        control.hidden = !archives.length;
+        control.textContent = 'Archived (' + archives.length + ')';
+      }
+    }
+
+    const visible = { all: searches, active, paused, archived: archives }[filter];
     list.replaceChildren();
-    if (!searches.length) {
+    if (visible.length) {
+      list.append(...visible.map((search) => searchCard(search, filter === 'archived')));
+    } else {
       const empty = element('article', undefined, 'panel empty');
-      empty.append(element('h3', 'No searches yet'), element('p', 'Add a campground and dates to start watching for openings.', 'muted'),
+      const emblem = element('span', undefined, 'card-icon');
+      emblem.append(icon('compass'));
+      const label = filter === 'all' ? '' : filter + ' ';
+      const detail = filter === 'all' ? 'Add a campground or permit to start watching for openings.' :
+        'Try another filter or create a new search.';
+      empty.append(emblem, element('h3', 'No ' + label + 'searches yet'), element('p', detail, 'muted'),
         button('Create a search', () => show('new', true), 'primary'));
       list.append(empty);
     }
-    for (const search of searches) {
-      const active = search.enabled !== false;
-      const card = element('article', undefined, 'panel');
-      const heading = element('div', undefined, 'card-heading');
-      heading.append(element('h3', search.name), element('span', active ? 'Active' : 'Paused', active ? 'badge active' : 'badge'));
-      const parks = (search.parks || []).map((park) => '#' + park).join(', ');
-      const badges = element('div', undefined, 'badges');
-      if (search.nights) badges.append(element('span', search.nights + (search.nights === 1 ? ' night' : ' nights'), 'badge'));
-      if (search.weekends_only) badges.append(element('span', 'Weekends only', 'badge'));
-      if (search.allow_mixed_sites) badges.append(element('span', 'Split sites', 'badge'));
-      const actions = element('div', undefined, 'actions');
-      actions.append(button(active ? 'Pause' : 'Enable', () => update('toggle', search.name)),
-        button(search.allow_mixed_sites ? 'Same site only' : 'Allow split sites',
-          () => update('toggle_mixed_sites', search.name)),
-        button('Delete', () => {
-          if (window.confirm('Delete “' + search.name + '”?')) update('delete', search.name);
-        }));
-      card.append(heading, element('p', 'Campground ' + (parks || 'not specified'), 'muted'),
-        element('p', search.start_date + ' → ' + search.end_date), badges, actions);
-      list.append(card);
-    }
     setBusy(busy);
   }
+
+  function confirmDelete(name) {
+    pendingDelete = name;
+    const dialog = get('delete-dialog');
+    dialog.returnValue = 'cancel';
+    get('delete-description').textContent = 'CampBot will stop watching “' + name + '”. This can’t be undone.';
+    dialog.showModal();
+  }
+
+  get('delete-dialog').addEventListener('close', (event) => {
+    if (event.target.returnValue === 'delete') update('delete', pendingDelete);
+    pendingDelete = undefined;
+  });
 
   async function update(action, name) {
     if (busy) return;
     setBusy(true);
     notice('list-error');
     try {
-      const response = await api(action, { name });
-      searches = response.searches;
+      searches = (await api(action, { name })).searches;
+      if (action === 'delete' || action === 'toggle_mixed_sites') checkedResults.delete(name);
+      if (!searches.length && !archives.length) filter = 'all';
       render();
+      const control = list.querySelector('button:not(.danger-text)') ||
+        filters.find((item) => !get('filters').hidden && item.dataset.filter === filter);
+      setBusy(false);
+      control?.focus();
       toast(action === 'delete' ? 'Search deleted' : 'Search updated');
     } catch (error) {
+      feedback('error');
       notice('list-error', error.message);
     } finally {
       setBusy(false);
     }
   }
 
-  function selectCampground(park) {
-    selected = park;
-    campground.value = park.name;
-    results.replaceChildren();
-    campgroundStatus.textContent = 'Selected: ' + park.name + ' · #' + park.id;
+  function parkLocation(park) {
+    return [...new Set([park.parent_name, park.city, park.state].filter(Boolean))].join(' · ');
+  }
+
+  function setAutoName(name) {
     if (!nameInput.value || nameInput.value === autoName) {
-      nameInput.value = park.name;
-      autoName = park.name;
+      nameInput.value = name;
+      autoName = name;
     }
   }
 
-  function directId(query) {
-    if (/^[0-9]+$/.test(query)) return query;
-    return query.match(/^(?:https?:\/\/)?(?:www\.)?recreation\.gov\/camping\/campgrounds\/([0-9]+)\/?(?:[?#].*)?$/i)?.[1];
+  function selectCampground(park, focus = true) {
+    selected = park;
+    get('campground-lookup').hidden = true;
+    get('selected-name').textContent = park.name;
+    get('selected-details').textContent = [parkLocation(park), '#' + park.id].filter(Boolean).join(' · ');
+    get('selected-park').hidden = false;
+    if (focus) get('change-park').focus();
+    setAutoName(park.name);
   }
 
-  campground.addEventListener('input', () => {
+  function directId(value, type) {
+    if (/^[0-9]+$/.test(value)) return value;
+    const url = type === 'permit'
+      ? /^(?:https?:\/\/)?(?:www\.)?recreation\.gov\/permits\/([0-9]+)(?:[/?#]\S*)?$/i
+      : /^(?:https?:\/\/)?(?:www\.)?recreation\.gov\/camping\/campgrounds\/([0-9]+)\/?(?:[?#].*)?$/i;
+    return value.match(url)?.[1];
+  }
+
+  function lookupStatus(text, searching = false) {
+    get('campground-status').textContent = text;
+    get('lookup-spinner').hidden = !searching;
+  }
+
+  function lookup() {
     selected = null;
+    get('clear-campground').hidden = !campground.value;
     results.replaceChildren();
+    results.hidden = true;
     clearTimeout(lookupTimer);
     const version = ++lookupVersion;
     const q = campground.value.trim();
-    if (q.length < 2 && !directId(q)) {
-      campgroundStatus.textContent = campgroundHint;
+    if (q.length < 2 && !directId(q, 'campground')) {
+      lookupStatus(campgroundHint);
       return;
     }
-    campgroundStatus.textContent = 'Looking up campgrounds…';
+    lookupStatus('Looking up campgrounds…', true);
     lookupTimer = setTimeout(async () => {
       try {
         const response = await api('campgrounds', undefined, { q });
         if (version !== lookupVersion) return;
         for (const park of response.results) {
-          const option = button(park.name, () => selectCampground(park), 'result');
-          const details = [park.parent_name || park.city, park.state, '#' + park.id].filter(Boolean).join(' · ');
-          option.append(element('span', details, 'muted'));
+          const option = button(undefined, () => selectCampground(park), 'result');
+          const details = element('span', park.name);
+          if (parkLocation(park)) details.append(element('span', parkLocation(park), 'muted'));
+          option.append(details, element('span', '#' + park.id, 'chip'));
           results.append(option);
         }
-        campgroundStatus.textContent = response.results.length ? 'Select a campground below.' : 'No campgrounds found. Try another name or a park ID.';
+        results.hidden = !response.results.length;
+        lookupStatus(response.results.length ? 'Select a campground below.' : 'No campgrounds found. Try another name or a park ID.');
       } catch (error) {
-        if (version === lookupVersion) campgroundStatus.textContent = error.message;
+        if (version === lookupVersion) lookupStatus(error.message);
       }
     }, 300);
-  });
+  }
+
+  function clearCampground(focus = true) {
+    campground.value = '';
+    get('campground-lookup').hidden = false;
+    get('selected-park').hidden = true;
+    setAutoName('');
+    lookup();
+    if (focus) campground.focus();
+  }
 
   function today() {
     const now = new Date();
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   }
 
-  function dateSummary() {
-    const first = Date.parse(start.value);
-    end.min = Number.isFinite(first) ? new Date(first + day).toISOString().slice(0, 10) : today();
-    const count = (Date.parse(end.value) - first) / day;
-    if (count > 0) {
-      nights.max = count;
-      get('date-summary').textContent = count === 1 ? '1 night in this date range.' : count + ' nights in this date range.';
-    } else {
-      nights.removeAttribute('max');
-      get('date-summary').textContent = 'Choose dates to see the number of nights.';
+  function iso(timestamp) {
+    return new Date(timestamp).toISOString().slice(0, 10);
+  }
+
+  function availabilityPanel(result, radar) {
+    const panel = element('div', undefined, 'available');
+    if (result.error) {
+      panel.append(element('p', result.error, 'muted'));
+      return panel;
+    }
+    const openDays = result.days.filter((night) => night.open_count).length;
+    const summary = quantity(result.total_open_sites, 'open site') + ' · ' + quantity(openDays, 'open night');
+    panel.append(element('p', radar ? 'Tap a night to see matching sites.' : summary + ' · #' + result.park_id, 'muted'));
+    if (result.truncated) panel.append(element('p', 'Showing the first three calendar months of this search.', 'muted'));
+    if (!radar) panel.append(element('p', 'Live inventory for this date range; saved stay rules still apply to alerts.', 'muted'));
+    const tiles = element('div', undefined, 'day-grid');
+    tiles.setAttribute('role', 'group');
+    tiles.setAttribute('aria-label', 'Open sites per night');
+    const sites = element('div', undefined, 'site-list');
+    let selectedDate = '';
+    let expanded = false;
+    const heading = element('h4', 'Available sites');
+    heading.style.margin = '0';
+    const toggle = button('Available Sites', () => {
+      selectedDate = '';
+      expanded = !expanded;
+      renderSites();
+    });
+    function renderSites() {
+      for (const tile of tiles.children) tile.setAttribute('aria-pressed', tile.dataset.date === selectedDate);
+      sites.hidden = !expanded;
+      toggle.setAttribute('aria-expanded', expanded);
+      toggle.textContent = expanded ? 'Hide Available Sites' : 'Available Sites';
+      if (!expanded) return;
+      const rows = selectedDate ? result.sites.filter((site) => site.available_dates.includes(selectedDate)) : result.sites;
+      heading.textContent = selectedDate ? 'Sites for ' + dateFormat.format(Date.parse(selectedDate)) : 'Available sites';
+      sites.replaceChildren(heading);
+      if (!rows.length) {
+        const count = result.days.find((night) => night.date === selectedDate)?.open_count;
+        sites.append(element('p', count ? 'Open sites aren’t in the preview. See Recreation.gov for all sites.' :
+          'No sites are currently open for this selection.', 'muted'));
+      }
+      for (const site of rows) {
+        const row = element('article', undefined, 'site-row');
+        const top = element('div', undefined, 'site-top');
+        const info = element('div');
+        info.append(element('strong', 'Site ' + site.site));
+        const details = [site.loop, site.campsite_type, site.max_num_people && 'Up to ' + site.max_num_people].filter(Boolean);
+        if (details.length) info.append(element('p', details.join(' · '), 'muted'));
+        const book = element('a', 'Book ↗', 'book');
+        book.href = site.booking_url;
+        book.target = '_blank';
+        book.rel = 'noopener noreferrer';
+        book.setAttribute('aria-label', 'Book site ' + site.site + ' on Recreation.gov');
+        top.append(info, book);
+        row.append(top);
+        const stretches = selectedDate ? site.stretches.filter((range) => range.start <= selectedDate && selectedDate < range.end) : site.stretches;
+        row.append(element('p', stretches.map((range) =>
+          dateRange({start_date: range.start, end_date: range.end}, false)).join(' / '), 'muted'));
+        sites.append(row);
+      }
+      if (result.total_open_sites > result.sites.length) {
+        const link = element('a', 'See all sites on Recreation.gov');
+        link.href = result.park_url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        sites.append(link);
+      }
+    }
+    for (const night of result.days) {
+      const stamp = Date.parse(night.date);
+      const tile = button(undefined, () => {
+        selectedDate = selectedDate === night.date ? '' : night.date;
+        expanded = Boolean(selectedDate);
+        renderSites();
+      }, 'day-tile ' + (night.open_count > 3 ? 'many' : night.open_count ? 'some' : ''));
+      tile.dataset.date = night.date;
+      tile.setAttribute('aria-label', dateWithYear.format(stamp) + ', ' + quantity(night.open_count, 'open site'));
+      tile.append(element('span', weekdayFormat.format(stamp)), element('span', dateFormat.format(stamp)),
+        element('strong', String(night.open_count)));
+      tiles.append(tile);
+    }
+    panel.append(tiles, toggle, sites);
+    expanded = !radar && result.sites.length > 0;
+    renderSites();
+    return panel;
+  }
+
+  function watchPark(park) {
+    setKind('campground');
+    clearCampground(false);
+    selectCampground(park, false);
+    show('new', true);
+  }
+
+  async function refreshRadar() {
+    const version = ++radarVersion;
+    const selectedWeeks = weeks;
+    const radar = get('radar');
+    radar.replaceChildren();
+    if (!favorites.length) {
+      const empty = element('article', undefined, 'panel empty');
+      empty.append(element('h3', 'No favorite places yet'),
+        element('p', 'Add a favorite campground to start seeing open sites here.', 'muted'),
+        button('Add a Favorite', () => openFavoritePicker(true), 'primary'));
+      radar.append(empty);
+      return;
+    }
+    const range = {
+      start_date: today(), end_date: iso(Date.parse(today()) + selectedWeeks * 7 * day),
+      weekends_only: String(get('radar-weekends').checked),
+    };
+    const jobs = favorites.map((park) => {
+      const card = element('article', undefined, 'panel radar-card');
+      const top = element('div', undefined, 'radar-top');
+      const title = element('div');
+      title.append(element('h3', park.name), element('p', parkLocation(park) || '#' + park.id, 'muted'));
+      const badge = element('span', 'Checking…', 'chip');
+      top.append(title, badge);
+      const actions = element('div', undefined, 'radar-actions');
+      actions.append(button('Watch', () => watchPark(park)),
+        button('Remove favorite', () => updateFavorites({action: 'remove', park_id: park.id}), 'danger-text'));
+      card.append(top, actions);
+      radar.append(card);
+      return {park, card, badge};
+    });
+    const fetchJob = async ({park, card, badge}) => {
+      try {
+        const result = await api('availability', undefined, {...range, park_id: park.id});
+        if (version !== radarVersion) return;
+        badge.textContent = result.total_open_sites
+          ? quantity(result.total_open_sites, 'open site') + ' · ' + quantity(result.days.filter((night) => night.open_count).length, 'open night')
+          : 'No openings in ' + selectedWeeks + ' weeks';
+        card.append(availabilityPanel(result, true));
+      } catch (error) {
+        if (version !== radarVersion) return;
+        badge.textContent = 'Unavailable';
+        card.append(element('p', error.message, 'muted'), button('Retry availability', refreshRadar));
+      }
+    };
+    for (let index = 0; index < jobs.length && version === radarVersion; index += 3) {
+      await Promise.all(jobs.slice(index, index + 3).map(fetchJob));
     }
   }
 
-  start.min = today();
-  start.addEventListener('input', dateSummary);
-  end.addEventListener('input', dateSummary);
-  dateSummary();
+  function favoriteOptions(parks) {
+    const options = parks.filter((park) => !favorites.some((favorite) => park.id === favorite.id));
+    get('favorite-options').replaceChildren(...options.map((park) => {
+      const control = button(undefined, () => updateFavorites({action: 'add', park}), 'result');
+      const description = element('span', park.name);
+      description.append(element('span', [parkLocation(park), '#' + park.id].filter(Boolean).join(' · '), 'muted'));
+      control.append(description, element('span', '＋', 'chip'));
+      return control;
+    }));
+    return options.length;
+  }
 
-  get('list-tab').addEventListener('click', () => show('list'));
-  get('new-tab').addEventListener('click', () => show('new'));
-  check.addEventListener('click', async () => {
+  function openFavoritePicker(open) {
+    get('favorite-picker').hidden = !open;
+    get('favorite-add').setAttribute('aria-expanded', open);
+    if (open) {
+      get('favorite-query').value = '';
+      lookupFavorite();
+      get('favorite-query').focus();
+    } else {
+      ++favoriteVersion;
+    }
+  }
+
+  function lookupFavorite() {
+    clearTimeout(favoriteTimer);
+    const version = ++favoriteVersion;
+    const query = get('favorite-query').value.trim();
+    const status = get('favorite-lookup-status');
+    favoriteOptions(query ? [] : starterParks);
+    status.textContent = query ? 'Looking up campgrounds…' : 'Popular places to get you started';
+    if (!query) return;
+    favoriteTimer = setTimeout(async () => {
+      try {
+        const response = await api('campgrounds', undefined, {q: query});
+        if (version !== favoriteVersion) return;
+        status.textContent = favoriteOptions(response.results) ? 'Choose a campground to favorite.' : 'No new campgrounds found.';
+      } catch (error) {
+        if (version === favoriteVersion) status.textContent = error.message;
+      }
+    }, 300);
+  }
+
+  async function updateFavorites(data) {
+    if (favoriteBusy || busy || !loaded) return;
+    favoriteBusy = true;
     setBusy(true);
-    notice('list-error');
+    notice('explore-error');
     try {
-      await api('check', {});
-      toast(demo ? 'Demo only: no Telegram alert sent' : 'Check requested. See Telegram for updates.');
+      favorites = (await api('favorites', data)).favorites;
+      openFavoritePicker(false);
+      get('favorite-add').focus();
+      refreshRadar();
+      toast(data.action === 'add' ? 'Favorite added' : 'Favorite removed');
     } catch (error) {
-      notice('list-error', error.message);
+      notice('explore-error', error.message);
     } finally {
+      favoriteBusy = false;
       setBusy(false);
     }
+  }
+
+  function nightSummary(clamp = false) {
+    const count = (Date.parse(end.value) - Date.parse(start.value)) / day;
+    let max = count > 0 ? count : Infinity;
+    if (weekends.checked) max = Math.min(max, 2);
+    if (Number.isFinite(max)) nights.max = max;
+    else nights.removeAttribute('max');
+    if (clamp && Number(nights.value) > max) nights.value = max;
+    nights.placeholder = weekends.checked ? 'Auto (up to 2)' : 'Entire date range';
+    get('fewer-nights').disabled = nights.value !== '' && Number(nights.value) <= 1;
+    get('more-nights').disabled = nights.value !== '' && Number(nights.value) >= max;
+  }
+
+  function dateSummary() {
+    const permit = kind === 'permit';
+    const first = Date.parse(start.value);
+    end.min = Number.isFinite(first) ? iso(first + (permit ? 0 : day)) : today();
+    const count = (Date.parse(end.value) - first) / day;
+    const summary = Number.isFinite(count) && count >= (permit ? 0 : 1)
+      ? quantity(permit ? count + 1 : count, permit ? 'day' : 'night')
+      : 'Choose dates';
+    get('date-summary').textContent = summary;
+    nightSummary();
+    renderCalendar();
+  }
+
+  function monthAt(stamp, offset = 0) {
+    const value = new Date(stamp);
+    return Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + offset, 1);
+  }
+
+  function chooseCalendarDate(value) {
+    const canEnd = pickingEnd && start.value && (kind === 'permit' ? value >= start.value : value > start.value);
+    if (canEnd) {
+      end.value = value;
+      pickingEnd = false;
+    } else {
+      start.value = value;
+      end.value = '';
+      pickingEnd = true;
+    }
+    for (const control of presets) control.setAttribute('aria-pressed', false);
+    dateSummary();
+    get('calendar-days').querySelector('[data-date="' + value + '"]')?.focus();
+  }
+
+  function renderCalendar() {
+    const current = today();
+    const firstMonth = monthAt(Date.parse(current));
+    calendarMonth = Math.max(firstMonth, calendarMonth ?? monthAt(Date.parse(start.value || current)));
+    get('calendar-month').textContent = monthFormat.format(calendarMonth);
+    get('prev-month').disabled = calendarMonth <= firstMonth;
+    get('calendar-hint').textContent = pickingEnd
+      ? (kind === 'permit' ? 'Choose the last permit date.' : 'Choose your check-out date.')
+      : (kind === 'permit' ? 'Choose the first permit date.' : 'Choose your check-in date.');
+    const grid = get('calendar-days');
+    grid.replaceChildren(...['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name) => element('span', name)));
+    for (let i = 0; i < new Date(calendarMonth).getUTCDay(); i++) grid.append(element('span'));
+    for (let stamp = calendarMonth; stamp < monthAt(calendarMonth, 1); stamp += day) {
+      const value = iso(stamp);
+      const weekday = new Date(stamp).getUTCDay();
+      const interior = start.value && end.value && value > start.value && value < end.value;
+      const control = button(String(new Date(stamp).getUTCDate()), () => chooseCalendarDate(value),
+        ['calendar-day', (weekday === 0 || weekday >= 5) && 'weekend', interior && 'in-range'].filter(Boolean).join(' '));
+      control.dataset.date = value;
+      control.disabled = value < current;
+      control.setAttribute('aria-pressed', value === start.value || value === end.value);
+      control.setAttribute('aria-label', dateWithYear.format(stamp) +
+        (value === start.value && value === end.value ? ', start and end date' :
+          value === start.value ? ', start date' : value === end.value ? ', end date' : interior ? ', in range' : ''));
+      grid.append(control);
+    }
+  }
+
+  function setPreset(name) {
+    const now = Date.parse(today());
+    let first = now, last;
+    if (name === 'this-weekend' || name === 'next-weekend') {
+      const weekday = new Date(now).getUTCDay();
+      const permitSunday = weekday === 0 && kind === 'permit';
+      if (permitSunday && name === 'this-weekend') {
+        last = now;
+      } else {
+        const friday = now + (weekday === 6 ? -1 : (5 - weekday + 7) % 7) * day;
+        const weekend = name === 'next-weekend' && !permitSunday ? friday + 7 * day : friday;
+        first = Math.max(now, weekend);
+        last = weekend + 2 * day;
+      }
+    } else {
+      last = now + (Number(name) - (kind === 'permit' ? 1 : 0)) * day;
+    }
+    start.value = iso(first);
+    end.value = iso(last);
+    calendarMonth = monthAt(first);
+    pickingEnd = false;
+    for (const control of presets) control.setAttribute('aria-pressed', control.dataset.preset === name);
+    dateSummary();
+    nightSummary(true);
+  }
+
+  function setKind(value) {
+    kind = value;
+    const permit = kind === 'permit';
+    for (const control of form.querySelectorAll('[data-kind]')) {
+      control.setAttribute('aria-pressed', control.dataset.kind === kind);
+    }
+    get('permit-fields').hidden = !permit;
+    get('campground-fields').hidden = permit;
+    get('campground-options').hidden = permit;
+    permitInput.required = permit;
+    get('group-size').disabled = !permit;
+    nights.disabled = permit;
+    get('start-label').textContent = permit ? 'Start date' : 'Check-in';
+    get('end-label').textContent = permit ? 'End date' : 'Check-out';
+    const id = directId(permitInput.value.trim(), 'permit');
+    setAutoName(permit ? (id ? 'Permit #' + id : '') : selected?.name || '');
+    notice('form-error');
+    const preset = presets.find((control) => control.getAttribute('aria-pressed') === 'true');
+    if (preset) setPreset(preset.dataset.preset);
+    else dateSummary();
+  }
+
+  campground.addEventListener('input', lookup);
+  get('clear-campground').addEventListener('click', () => clearCampground());
+  get('change-park').addEventListener('click', () => clearCampground());
+  permitInput.addEventListener('input', () => {
+    const id = directId(permitInput.value.trim(), 'permit');
+    setAutoName(id ? 'Permit #' + id : '');
   });
+  for (const control of form.querySelectorAll('[data-kind]')) {
+    control.addEventListener('click', () => setKind(control.dataset.kind));
+  }
+  for (const control of presets) control.addEventListener('click', () => setPreset(control.dataset.preset));
+  for (const input of [start, end]) input.addEventListener('input', () => {
+    for (const control of presets) control.setAttribute('aria-pressed', false);
+    if (input.value) calendarMonth = monthAt(Date.parse(input.value));
+    pickingEnd = Boolean(start.value && !end.value);
+    dateSummary();
+  });
+  for (const [id, offset] of [['prev-month', -1], ['next-month', 1]]) {
+    get(id).addEventListener('click', () => {
+      calendarMonth = monthAt(calendarMonth, offset);
+      renderCalendar();
+      if (get(id).disabled) get('next-month').focus();
+    });
+  }
+  for (const [id, delta] of [['fewer-nights', -1], ['more-nights', 1]]) {
+    get(id).addEventListener('click', () => {
+      const max = nights.max ? Number(nights.max) : Infinity;
+      const current = nights.value ? Number(nights.value) : max;
+      nights.value = Number.isFinite(current) ? Math.min(max, Math.max(1, current + delta)) : 1;
+      nightSummary();
+    });
+  }
+  weekends.addEventListener('input', () => nightSummary(true));
+  nights.addEventListener('input', () => nightSummary());
+  start.min = today();
+  setKind('campground');
+
+  for (const control of filters) control.addEventListener('click', () => {
+    filter = control.dataset.filter;
+    render();
+  });
+  get('list-tab').addEventListener('click', () => show('list'));
+  get('new-tab').addEventListener('click', () => show('new'));
+  get('explore-tab').addEventListener('click', () => show('explore'));
+  get('favorite-add').addEventListener('click', () => openFavoritePicker(get('favorite-picker').hidden));
+  get('favorite-query').addEventListener('input', lookupFavorite);
+  get('radar-weekends').addEventListener('change', () => { if (loaded) refreshRadar(); });
+  for (const control of document.querySelectorAll('[data-weeks]')) {
+    control.addEventListener('click', () => {
+      weeks = Number(control.dataset.weeks);
+      for (const option of document.querySelectorAll('[data-weeks]')) option.setAttribute('aria-pressed', option === control);
+      if (loaded) refreshRadar();
+    });
+  }
+
+  async function runCheck(name) {
+    if (busy) return;
+    if (!name) filter = 'all';
+    show('list');
+    setBusy(true);
+    notice('check-error');
+    loading(check, 'check-label', 'Checking…', true);
+    try {
+      const response = await api('check', name ? {name} : {});
+      if (name) checkedResults.delete(name);
+      else checkedResults.clear();
+      for (const result of response.results) {
+        if (!checkedResults.has(result.name)) checkedResults.set(result.name, []);
+        checkedResults.get(result.name).push(result);
+      }
+      render();
+      await refreshSearches();
+      toast(response.results.length ? 'Availability updated' :
+        demo ? 'No enabled campground searches to check' : 'No campground results. Permit alerts go to Telegram.');
+    } catch (error) {
+      feedback('error');
+      notice('check-error', error.message);
+    } finally {
+      loading(check, 'check-label', 'Check Now', false);
+      setBusy(false);
+    }
+  }
+  check.addEventListener('click', () => runCheck());
+
+  function searchPayload() {
+    const common = { name: nameInput.value, start_date: start.value, end_date: end.value };
+    if (kind === 'permit') {
+      if (!directId(permitInput.value.trim(), 'permit')) {
+        permitInput.focus();
+        throw new Error('Use a numeric permit ID or Recreation.gov permit URL.');
+      }
+      const divisions = get('division-ids').value.trim();
+      const divisionIds = divisions ? divisions.split(',').map((value) => value.trim()) : [];
+      if (divisionIds.some((value) => !/^[0-9]+$/.test(value))) {
+        get('division-ids').focus();
+        throw new Error('Enter numeric division IDs separated by commas.');
+      }
+      return {
+        ...common, search_type: 'permit', permit_id: permitInput.value.trim(), division_ids: divisionIds,
+        group_size: Number(get('group-size').value || 1),
+      };
+    }
+    const parkId = selected?.id || directId(campground.value.trim(), 'campground');
+    if (!parkId) {
+      campground.focus();
+      throw new Error('Select a campground from the results or enter its URL or park ID.');
+    }
+    return {
+      ...common, park_id: parkId, weekends_only: weekends.checked,
+      allow_mixed_sites: get('allow-mixed-sites').checked,
+      ...(nights.value ? { nights: Number(nights.value) } : {}),
+    };
+  }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy || !loaded) return;
     notice('form-error');
-    const parkId = selected?.id || directId(campground.value.trim());
-    if (!parkId) {
-      notice('form-error', 'Select a campground from the results or enter its URL or park ID.');
-      campground.focus();
-      return;
-    }
     setBusy(true);
+    loading(save, 'save-label', 'Saving…', true);
     try {
-      const response = await api('searches', {
-        name: nameInput.value, park_id: parkId, start_date: start.value, end_date: end.value,
-        weekends_only: get('weekends').checked,
-        allow_mixed_sites: get('allow-mixed-sites').checked,
-        ...(nights.value ? { nights: Number(nights.value) } : {}),
-      });
-      searches = response.searches;
+      searches = (await api('searches', searchPayload())).searches;
       form.reset();
-      selected = null;
       autoName = '';
-      ++lookupVersion;
-      results.replaceChildren();
-      campgroundStatus.textContent = campgroundHint;
-      dateSummary();
+      calendarMonth = undefined;
+      pickingEnd = false;
+      clearCampground(false);
+      for (const control of presets) control.setAttribute('aria-pressed', false);
+      setKind('campground');
+      filter = 'all';
       render();
       show('list', true);
       toast('Search saved');
     } catch (error) {
+      feedback('error');
       notice('form-error', error.message);
     } finally {
+      loading(save, 'save-label', 'Save Search', false);
       setBusy(false);
     }
   });
 
-  const load = async () => {
+  async function refreshSearches() {
+    const response = await api('searches');
+    searches = response.searches;
+    archives = response.archived_searches || [];
+    favorites = response.favorites || [];
+    if (filter === 'archived' && !archives.length) filter = 'all';
+    loaded = true;
+    render();
+  }
+
+  async function load() {
     setBusy(true);
     notice('list-error');
     try {
-      searches = (await api('searches')).searches;
-      loaded = true;
-      render();
+      await refreshSearches();
+      refreshRadar();
       notice('form-error');
     } catch (error) {
+      get('summary').textContent = 'Searches unavailable';
       notice('list-error', error.message);
       notice('form-error', error.message);
-      list.replaceChildren(button('Retry', load));
+      list.replaceChildren(button('Retry', load, 'retry'));
+      get('radar').replaceChildren(element('p', error.message, 'notice'), button('Retry', load, 'retry'));
     } finally {
       setBusy(false);
     }
-  };
+  }
   load();
 </script>
 </body>

@@ -13,7 +13,7 @@ import os
 import boto3
 from datetime import datetime, timedelta
 import re
-from mini_app import handle_mini_app_request, mini_app_route
+from mini_app import handle_mini_app_request, mini_app_route, parse_permit_input
 
 LOG = logging.getLogger(__name__)
 
@@ -130,18 +130,6 @@ def parse_park_input(park_input):
     
     # Park names are not supported - only numeric IDs and URLs
     return None
-
-def parse_permit_input(permit_input):
-    permit_input = permit_input.strip()
-    if re.fullmatch(r'[0-9]+', permit_input):
-        return permit_input
-    match = re.fullmatch(
-        r'(?:https?://)?(?:www\.)?recreation\.gov/permits/([0-9]+)(?:[/?#]\S*)?',
-        permit_input,
-        re.IGNORECASE,
-    )
-    return match.group(1) if match else None
-
 
 def get_mini_app_url(event):
     url = os.environ.get('MINI_APP_URL')

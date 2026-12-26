@@ -11,7 +11,47 @@ from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from mini_app import handle_mini_app_request, new_search
+from mini_app import campground_id, fetch_campground_availability, handle_mini_app_request, new_search
+
+
+DEMO_PARKS = [
+    {"id": "232447", "name": "Upper Pines", "parent_name": "Yosemite National Park", "state": "CA"},
+    {"id": "232471", "name": "Jumbo Rocks", "parent_name": "Joshua Tree National Park", "state": "CA"},
+    {"id": "233116", "name": "Kirk Creek", "parent_name": "Big Sur", "state": "CA"},
+]
+
+
+def demo_campgrounds(query):
+    park_id = campground_id(query)
+    if park_id:
+        return [park for park in DEMO_PARKS if park["id"] == park_id] or [
+            {"id": park_id, "name": f"Campground #{park_id}"},
+        ]
+    return [park for park in DEMO_PARKS
+            if query.casefold() in f"{park['name']} {park['parent_name']} {park['state']}".casefold()]
+
+
+def demo_availability_month(park_id, month):
+    rows = {}
+    next_month = (month + timedelta(days=32)).replace(day=1)
+    for index in range(16):
+        site_id = str(int(park_id) * 100 + index)
+        rows[site_id] = {
+            "site": f"{index + 1:02}", "loop": f"Loop {chr(65 + index // 6)}",
+            "campsite_type": ("Tent", "Standard", "RV", "Walk-in")[index % 4],
+            "max_num_people": 4 if index % 2 else 6,
+            "availabilities": {
+                night.isoformat(): "Available"
+                for offset in range((next_month - month).days)
+                if ((night := month + timedelta(days=offset)).toordinal() + int(park_id)) % 11
+                in ((index + 1) % 11, (index + 2) % 11, 2 + index % 3)
+            },
+        }
+    return rows
+
+
+def demo_availability(*args, **kwargs):
+    return fetch_campground_availability(*args, **kwargs, fetch_month=demo_availability_month)
 
 
 def main():
@@ -21,9 +61,10 @@ def main():
     args = parser.parse_args()
 
     token = secrets.token_hex(32)
-    config = {"searches": []}
+    config = {"searches": [], "archived_searches": []}
     if args.demo:
         os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
+        config["favorites"] = DEMO_PARKS.copy()
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),
@@ -36,8 +77,26 @@ def main():
                 "end_date": (today + timedelta(days=end)).isoformat(),
                 "nights": 2,
                 "weekends_only": not enabled,
+                "allow_mixed_sites": enabled,
             }, name)
             config["searches"].append({**search, "enabled": enabled})
+        config["searches"].append(new_search({
+            "search_type": "permit",
+            "permit_id": "233262",
+            "division_ids": ["17", "19"],
+            "group_size": 3,
+            "start_date": (today + timedelta(days=21)).isoformat(),
+            "end_date": (today + timedelta(days=25)).isoformat(),
+        }, "Yosemite Wilderness"))
+        config["archived_searches"].append({
+            **config["searches"][0],
+            "name": "Upper Pines · Previous trip",
+            "enabled": False,
+            "start_date": (today - timedelta(days=11)).isoformat(),
+            "end_date": (today - timedelta(days=9)).isoformat(),
+            "created_at": (today - timedelta(days=30)).isoformat(),
+            "archived_at": (today - timedelta(days=8)).isoformat(),
+        })
 
     def save_config(_bucket, _user, updated):
         config.update(updated)
@@ -59,7 +118,10 @@ def main():
                 "queryStringParameters": dict(parse_qsl(url.query, keep_blank_values=True)),
                 "headers": headers,
                 "body": self.rfile.read(int(self.headers.get("Content-Length", 0))),
-            }, token, "local", lambda *_: config, save_config)
+            }, token, "local", lambda *_: config, save_config, **(
+                {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds}
+                if args.demo else {}
+            ))
             self.send_response(response["statusCode"])
             for key, value in response["headers"].items():
                 self.send_header(key, value)
