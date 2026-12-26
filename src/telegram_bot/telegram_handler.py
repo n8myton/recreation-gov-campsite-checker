@@ -4,6 +4,7 @@ Telegram Bot Handler for Campsite Checker
 Handles user interactions and manages per-user campsite search configurations.
 """
 
+import hmac
 import json
 import urllib.request
 import urllib.parse
@@ -617,6 +618,24 @@ def telegram_bot_handler(event, context):
     Main Telegram Bot Lambda handler - processes incoming webhook messages
     """
     try:
+        webhook_secret = os.environ.get('TELEGRAM_WEBHOOK_SECRET', '').strip()
+        if not webhook_secret or not webhook_secret.isascii():
+            print("WARNING: TELEGRAM_WEBHOOK_SECRET is missing or invalid; rejecting Telegram webhook")
+            return {"statusCode": 403, "body": json.dumps({"error": "Forbidden"})}
+
+        headers = event.get('headers') or {}
+        provided_secret = next(
+            (value for name, value in headers.items() if name.lower() == 'x-telegram-bot-api-secret-token'),
+            None,
+        )
+        if (
+            not isinstance(provided_secret, str)
+            or not provided_secret.isascii()
+            or not hmac.compare_digest(provided_secret, webhook_secret)
+        ):
+            print("Rejecting Telegram webhook: missing or invalid secret token")
+            return {"statusCode": 403, "body": json.dumps({"error": "Forbidden"})}
+
         # Parse Telegram webhook
         if 'body' not in event:
             return {

@@ -10,14 +10,19 @@ OWNER_ID = 4294967297
 OTHER_ALLOWED_ID = 4294967298
 STRANGER_ID = 4294967299
 OK = {"statusCode": 200, "body": "OK"}
+TEST_WEBHOOK_SECRET = "test-webhook-secret"
 
 
 def webhook_event(**update):
-    return {"body": json.dumps(update)}
+    return {
+        "headers": {"X-Telegram-Bot-Api-Secret-Token": TEST_WEBHOOK_SECRET},
+        "body": json.dumps(update),
+    }
 
 
 @pytest.fixture
 def send_notification(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", TEST_WEBHOOK_SECRET)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     notify = Mock()
