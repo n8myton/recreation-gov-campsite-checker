@@ -740,7 +740,8 @@
   for (const [id, delta] of [['fewer-nights', -1], ['more-nights', 1]]) {
     get(id).addEventListener('click', () => {
       const max = nights.max ? Number(nights.max) : Infinity;
-      nights.value = Math.min(max, Math.max(1, nights.value ? Number(nights.value) + delta : 1));
+      const current = nights.value ? Number(nights.value) : max;
+      nights.value = Number.isFinite(current) ? Math.min(max, Math.max(1, current + delta)) : 1;
       nightSummary();
     });
   }
