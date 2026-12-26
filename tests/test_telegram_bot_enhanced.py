@@ -5,27 +5,32 @@ Enhanced local testing with mocked AWS and Telegram services
 
 import json
 import os
-import tempfile
-from unittest.mock import Mock, patch
-from telegram_bot_handler import (
+from datetime import date, timedelta
+from io import BytesIO
+from unittest.mock import patch
+
+from botocore.exceptions import ClientError
+
+from telegram_handler import (
     handle_start_command, handle_add_command, handle_list_command,
-    handle_toggle_command, handle_delete_command, handle_check_command,
+    handle_toggle_command, handle_delete_command,
     load_user_config, save_user_config
 )
 
 class MockS3:
     """Mock S3 client for local testing"""
+    class exceptions:
+        class NoSuchKey(ClientError):
+            pass
+
     def __init__(self):
         self.objects = {}
     
     def get_object(self, Bucket, Key):
         if Key in self.objects:
-            response = Mock()
-            response['Body'].read.return_value = self.objects[Key].encode('utf-8')
-            return response
+            return {"Body": BytesIO(self.objects[Key].encode("utf-8"))}
         else:
-            from botocore.exceptions import ClientError
-            raise ClientError({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
+            raise self.exceptions.NoSuchKey({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
     
     def put_object(self, Bucket, Key, Body, ContentType=None):
         self.objects[Key] = Body.decode('utf-8') if isinstance(Body, bytes) else Body
@@ -101,27 +106,32 @@ def test_bot_commands_with_mocks():
     test_user_id = "123456789"
     test_chat_id = "123456789"
     test_bucket = "test-bucket"
+    start = date.today() + timedelta(days=7)
+    end = start + timedelta(days=2)
     
     with patch('boto3.client', return_value=mock_s3), \
-         patch('telegram_bot_handler.send_telegram_message', mock_telegram_send):
+         patch('telegram_handler.send_telegram_notification', side_effect=mock_telegram_send) as send:
         
         print("\n1. Testing /start command:")
         print("-" * 30)
         handle_start_command(test_chat_id, "mock_token")
+        assert "Welcome to Campsite Bot" in send.call_args.args[1]
         
         print("\n2. Testing /list command with existing searches:")
         print("-" * 30)
         handle_list_command(test_chat_id, "mock_token", test_bucket, test_user_id)
+        assert "Yosemite Test" in send.call_args.args[1]
         
         print("\n3. Testing /add command:")
         print("-" * 30)
         handle_add_command(
             test_chat_id, 
-            '/add "Death Valley Trip" 2025-09-15 2025-09-17 232447',
+            f'/add "Death Valley Trip" {start} {end} 232447',
             "mock_token", 
             test_bucket, 
             test_user_id
         )
+        assert 'Added "Death Valley Trip"' in send.call_args.args[1]
         
         print("\n4. Testing /toggle command:")
         print("-" * 30)
@@ -132,10 +142,12 @@ def test_bot_commands_with_mocks():
             test_bucket,
             test_user_id
         )
+        assert "is now *enabled*" in send.call_args.args[1]
         
         print("\n5. Testing /list after changes:")
         print("-" * 30)
         handle_list_command(test_chat_id, "mock_token", test_bucket, test_user_id)
+        assert "Death Valley Trip" in send.call_args.args[1]
         
         print("\n6. Testing /delete command:")
         print("-" * 30)
@@ -146,6 +158,10 @@ def test_bot_commands_with_mocks():
             test_bucket,
             test_user_id
         )
+        assert "Deleted search 'Death Valley Trip'" in send.call_args.args[1]
+        searches = load_user_config(test_bucket, test_user_id)["searches"]
+        assert [search["name"] for search in searches] == ["Yosemite Test", "Joshua Tree Test"]
+        assert searches[1]["enabled"]
 
 def test_camping_integration():
     """Test camping module integration if available"""
@@ -181,6 +197,8 @@ def test_configuration_management():
     with patch('boto3.client', return_value=mock_s3):
         print("\n1. Testing new user (no existing config):")
         config = load_user_config(test_bucket, test_user_id)
+        assert config["user_id"] == test_user_id
+        assert config["searches"] == []
         print(f"   Created default config for user {test_user_id}")
         print(f"   Searches: {len(config.get('searches', []))}")
         
@@ -195,10 +213,12 @@ def test_configuration_management():
         })
         
         success = save_user_config(test_bucket, test_user_id, config)
+        assert success
         print(f"   Save successful: {success}")
         
         print("\n3. Testing config reload:")
         reloaded_config = load_user_config(test_bucket, test_user_id)
+        assert reloaded_config == config
         print(f"   Reloaded searches: {len(reloaded_config.get('searches', []))}")
         print(f"   New search name: {reloaded_config['searches'][-1]['name']}")
 
