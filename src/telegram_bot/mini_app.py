@@ -64,6 +64,21 @@ def campground_id(value):
     return match[1] if match else None
 
 
+def parse_permit_input(value):
+    if type(value) is int:
+        value = str(value)
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+", value):
+        return value
+    match = re.fullmatch(
+        r"(?:https?://)?(?:www\.)?recreation\.gov/permits/([0-9]+)(?:[/?#]\S*)?",
+        value, re.IGNORECASE,
+    )
+    return match[1] if match else None
+
+
 def search_campgrounds(query: str, limit: int = 15) -> list[dict]:
     query = query.strip()
     if not query or limit <= 0:
@@ -157,6 +172,7 @@ def search_name(data):
 
 
 def new_search(data, name):
+    is_permit = data.get("search_type") == "permit"
     dates = [data.get(key) for key in ("start_date", "end_date")]
     if any(not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
            for value in dates):
@@ -168,8 +184,38 @@ def new_search(data, name):
     if start < datetime.now(timezone.utc).date() - timedelta(days=1):
         raise ValueError("Check-in cannot be in the past.")
     days = (end - start).days
-    if days <= 0:
+    if is_permit and days < 0:
+        raise ValueError("End date must be on or after start date.")
+    if not is_permit and days <= 0:
         raise ValueError("Check-out must be after check-in.")
+
+    common = {
+        "name": name,
+        "enabled": True,
+        "start_date": dates[0],
+        "end_date": dates[1],
+        "created_at": datetime.now().isoformat(),
+        "last_availability_state": None,
+    }
+    if is_permit:
+        permit_id = parse_permit_input(data.get("permit_id"))
+        if not permit_id:
+            raise ValueError("Use a numeric permit ID or Recreation.gov permit URL.")
+        division_ids = data.get("division_ids", [])
+        if not isinstance(division_ids, list) or any(
+            not isinstance(value, str) or not re.fullmatch(r"[0-9]+", value) for value in division_ids
+        ):
+            raise ValueError("Use a list of numeric division IDs.")
+        group_size = data.get("group_size", 1)
+        if type(group_size) is not int or group_size < 1:
+            raise ValueError("Group size must be a positive whole number.")
+        return {
+            **common,
+            "search_type": "permit",
+            "permits": [permit_id],
+            "division_ids": division_ids,
+            "group_size": group_size,
+        }
 
     parks = data.get("parks", [data.get("park_id")])
     if not isinstance(parks, list) or not parks:
@@ -193,19 +239,14 @@ def new_search(data, name):
     if type(nights) is not int or not 1 <= nights <= days:
         raise ValueError(f"Consecutive nights must be between 1 and {days}.")
     return {
-        "name": name,
-        "enabled": True,
+        **common,
         "parks": park_ids,
-        "start_date": dates[0],
-        "end_date": dates[1],
         "campsite_type": None,
         "campsite_ids": [],
         "nights": nights,
         "weekends_only": weekends_only,
         "allow_mixed_sites": allow_mixed_sites,
         "priority": "normal",
-        "created_at": datetime.now().isoformat(),
-        "last_availability_state": None,
     }
 
 
@@ -279,7 +320,9 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         return json_response(500, {"error": "Couldn't load your searches."})
     searches = config.get("searches", [])
     if method == "GET":
-        return json_response(200, {"searches": searches, "user": user})
+        return json_response(200, {
+            "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
+        })
 
     index = next((i for i, search in enumerate(searches)
                   if search["name"].lower() == name.lower()), None)

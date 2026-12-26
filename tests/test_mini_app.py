@@ -148,7 +148,7 @@ def test_search_lifecycle(app, valid_search):
     request, load, save, check, storage = app
     first = request(action="searches")
     assert first["statusCode"] == 200
-    assert json.loads(first["body"]) == {"searches": [], "user": USER}
+    assert json.loads(first["body"]) == {"searches": [], "archived_searches": [], "user": USER}
     load.assert_called_once_with("bucket", USER["id"])
 
     added = request("POST", "searches", valid_search)
@@ -178,6 +178,54 @@ def test_search_lifecycle(app, valid_search):
     assert removed["statusCode"] == 200
     assert json.loads(removed["body"]) == {"searches": []}
     assert storage["searches"] == []
+
+
+def test_searches_includes_archived_searches(app):
+    request, _, _, _, storage = app
+    archived = {"name": "Past trip", "enabled": False, "archived_at": "2025-05-10T00:00:00"}
+    storage["archived_searches"] = [archived]
+    assert json.loads(request(action="searches")["body"]) == {
+        "searches": [], "archived_searches": [archived], "user": USER,
+    }
+
+
+@pytest.mark.parametrize("permit_id, options", [
+    (233262, {}),
+    ("233262", {}),
+    ("https://www.recreation.gov/permits/233262/registration?date=2027-07-10",
+     {"division_ids": ["10", "11"], "group_size": 4}),
+])
+def test_create_and_list_permit_search(app, valid_search, permit_id, options):
+    request, _, _, _, _ = app
+    start = valid_search["start_date"]
+    response = request("POST", "searches", {
+        "name": "Wilderness trip", "search_type": "permit", "permit_id": permit_id,
+        "start_date": start, "end_date": start, **options,
+    })
+    assert response["statusCode"] == 201
+    search = json.loads(response["body"])["search"]
+    assert search == {
+        "name": "Wilderness trip", "search_type": "permit", "permits": ["233262"],
+        "division_ids": options.get("division_ids", []), "group_size": options.get("group_size", 1),
+        "start_date": start, "end_date": start, "enabled": True,
+        "created_at": search["created_at"], "last_availability_state": None,
+    }
+    assert json.loads(request(action="searches")["body"])["searches"] == [search]
+
+
+@pytest.mark.parametrize("key, value", [
+    ("permit_id", None), ("permit_id", "https://example.com/permits/1"), ("permit_id", True),
+    ("division_ids", "10,11"), ("division_ids", ["10", 11]), ("division_ids", ["invalid"]),
+    ("group_size", 0), ("group_size", True), ("group_size", 1.5), ("group_size", "2"),
+    ("end_date", "2020-01-01"),
+])
+def test_invalid_permit_search(app, valid_search, key, value):
+    request, _, save, _, _ = app
+    response = request("POST", "searches", {
+        **valid_search, "search_type": "permit", "permit_id": "233262", key: value,
+    })
+    assert response["statusCode"] == 400
+    save.assert_not_called()
 
 
 def test_toggle_and_delete_preserve_spacing_in_existing_names(app):

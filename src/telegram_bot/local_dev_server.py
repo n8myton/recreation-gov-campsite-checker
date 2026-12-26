@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
 
     token = secrets.token_hex(32)
-    config = {"searches": []}
+    config = {"searches": [], "archived_searches": []}
     if args.demo:
         os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
         today = date.today()
@@ -36,8 +36,26 @@ def main():
                 "end_date": (today + timedelta(days=end)).isoformat(),
                 "nights": 2,
                 "weekends_only": not enabled,
+                "allow_mixed_sites": enabled,
             }, name)
             config["searches"].append({**search, "enabled": enabled})
+        config["searches"].append(new_search({
+            "search_type": "permit",
+            "permit_id": "233262",
+            "division_ids": ["17", "19"],
+            "group_size": 3,
+            "start_date": (today + timedelta(days=21)).isoformat(),
+            "end_date": (today + timedelta(days=25)).isoformat(),
+        }, "Yosemite Wilderness"))
+        config["archived_searches"].append({
+            **config["searches"][0],
+            "name": "Upper Pines · Previous trip",
+            "enabled": False,
+            "start_date": (today - timedelta(days=11)).isoformat(),
+            "end_date": (today - timedelta(days=9)).isoformat(),
+            "created_at": (today - timedelta(days=30)).isoformat(),
+            "archived_at": (today - timedelta(days=8)).isoformat(),
+        })
 
     def save_config(_bucket, _user, updated):
         config.update(updated)
