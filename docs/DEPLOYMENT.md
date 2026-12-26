@@ -13,6 +13,8 @@ make deploy
 
 **That's it!** The scripts handle packaging, dependencies, and deployment automatically.
 
+To deploy on merge without AWS keys, see [GITHUB_ACTIONS_DEPLOY.md](GITHUB_ACTIONS_DEPLOY.md).
+
 ---
 
 ## 📋 Prerequisites

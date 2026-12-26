@@ -1,0 +1,65 @@
+name: Deploy Lambdas
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-lambdas
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PYTHON_VERSION: ${{ vars.LAMBDA_PYTHON_VERSION || '3.12' }}
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check repository variables
+        env:
+          AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          if [ -z "$AWS_ROLE_ARN" ] || [ -z "$AWS_REGION" ]; then
+            echo "::error::Set the AWS_ROLE_ARN and AWS_REGION repository variables (see docs/GITHUB_ACTIONS_DEPLOY.md)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Package
+        run: ./scripts/package.sh all
+
+      # package.sh does not fail when pip does, so import the zips before deploying them.
+      - name: Smoke test packages
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/pip" install -q boto3
+          "$RUNNER_TEMP/smoke/bin/python" scripts/smoke_test_packages.py
+
+      - name: Assume AWS role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 900
+          mask-aws-account-id: true
+
+      - name: Deploy
+        run: ./scripts/deploy.sh all
+
+      - name: Verify deployment
+        run: python scripts/verify_deploy.py
