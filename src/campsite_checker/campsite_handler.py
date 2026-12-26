@@ -88,13 +88,23 @@ def get_all_user_configs(bucket_name):
         print(f"Error loading all user configs: {e}")
         return []
 
+def _parse_availability_summary(line):
+    park, separator, availability = line.rpartition(": ")
+    if not separator or "🏕" not in park:
+        return None
+
+    sites = re.match(r'(\d+)\s+site', availability, re.IGNORECASE)
+    if not sites:
+        return None
+    mixed = re.search(r'; (\d+) mixed-site plan', availability)
+    park_name = park.replace("🏕", "").strip().rsplit(" (", 1)[0]
+    return park_name, int(sites.group(1)), int(mixed.group(1)) if mixed else 0
+
+
 def format_campsite_availability_message(camping_output, has_availabilities, search_name=None, park_ids=None):
     """
     Format camping availability results into a nice notification message
     """
-    SUCCESS_EMOJI = "🏕"
-    FAILURE_EMOJI = "❌"
-    
     if "Something went wrong" in camping_output:
         title = "🚨 Campbot Error"
         if search_name:
@@ -111,16 +121,18 @@ def format_campsite_availability_message(camping_output, has_availabilities, sea
     first_line = lines[0] if lines else "Campsites found!"
     
     available_site_strings = []
+    mixed_plan_details = []
     for line in lines:
-        if SUCCESS_EMOJI in line and ":" in line:
-            # Extract park name and availability count
-            parts = line.split(":")
-            if len(parts) >= 2:
-                park_part = parts[0].replace(SUCCESS_EMOJI, "").strip()
-                available_part = parts[1].strip()
-                available_count = available_part.split(" ")[0]
-                park_name = park_part.split("(")[0].strip()
-                available_site_strings.append(f"{available_count} site(s) available in {park_name}")
+        summary = _parse_availability_summary(line)
+        if summary:
+            park_name, site_count, mixed_count = summary
+            if site_count:
+                available_site_strings.append(f"{site_count} site(s) available in {park_name}")
+            if mixed_count:
+                available_site_strings.append(f"{mixed_count} mixed-site plan(s) available in {park_name}")
+                mixed_plan_details.append(park_name)
+        elif line.startswith(("  * Mixed-site plan ", "    * Site ")):
+            mixed_plan_details.append(line)
     
     if available_site_strings:
         # Create an exciting notification message
@@ -139,6 +151,9 @@ def format_campsite_availability_message(camping_output, has_availabilities, sea
         else:
             message += f"\n\n🏕 Book now! 🏕"
         
+        if mixed_plan_details:
+            message += "\n\n" + sanitize_for_telegram("\n".join(mixed_plan_details))
+
         title = f"🏕 CAMPSITES FOUND!"
         if search_name:
             title = f"🏕 {search_name.upper()}"
@@ -152,22 +167,11 @@ def extract_site_count_from_output(camping_output):
     if not camping_output:
         return 0
     
-    total_sites = 0
-    SUCCESS_EMOJI = "🏕"
-    
-    lines = camping_output.strip().split('\n')
-    for line in lines:
-        if SUCCESS_EMOJI in line and ":" in line:
-            # Extract availability count from lines like "🏕 Park Name: 3 sites available"
-            parts = line.split(":")
-            if len(parts) >= 2:
-                available_part = parts[1].strip()
-                # Extract number from strings like "3 sites available" or "3 site(s) available"
-                match = re.search(r'(\d+)\s+site', available_part, re.IGNORECASE)
-                if match:
-                    total_sites += int(match.group(1))
-    
-    return total_sites
+    return sum(
+        summary[1]
+        for line in camping_output.splitlines()
+        if (summary := _parse_availability_summary(line))
+    )
 
 def should_notify_availability_change(result, last_state):
     """
@@ -175,10 +179,13 @@ def should_notify_availability_change(result, last_state):
     Returns: (should_notify, reason, new_state)
     """
     current_has_sites = result.get('has_availabilities', False)
-    current_count = 0
-    
-    if current_has_sites:
-        current_count = extract_site_count_from_output(result.get('camping_output', ''))
+    camping_output = result.get('camping_output') or ''
+    current_count = extract_site_count_from_output(camping_output) if current_has_sites else 0
+    has_mixed_plans = current_has_sites and any(
+        summary[2]
+        for line in camping_output.splitlines()
+        if (summary := _parse_availability_summary(line))
+    )
     
     # Create current state
     current_state = {
@@ -186,6 +193,8 @@ def should_notify_availability_change(result, last_state):
         'site_count': current_count,
         'last_checked': datetime.now().isoformat()
     }
+    if has_mixed_plans:
+        current_state['has_mixed_site_plans'] = True
     
     # If no previous state, notify if we have availability
     if not last_state:
@@ -207,6 +216,8 @@ def should_notify_availability_change(result, last_state):
     
     # Case 3: Both have availability - check for significant increases
     if current_has_sites and previous_has_sites:
+        if has_mixed_plans and not last_state.get('has_mixed_site_plans', False):
+            return True, "new_mixed_site_plans", current_state
         # Notify if availability doubled or increased by at least 3 sites
         if (current_count >= previous_count * 2 and current_count > previous_count + 2) or \
            (current_count >= previous_count + 5):
@@ -241,13 +252,14 @@ def process_search(search_config):
         start_date = datetime.strptime(search_config['start_date'], '%Y-%m-%d')
         end_date = datetime.strptime(search_config['end_date'], '%Y-%m-%d')
         search_name = search_config.get('name', 'Unnamed Search')
+        allow_mixed_sites = search_config.get("allow_mixed_sites", False)
         
         print(f"Processing search: {search_name}")
         
         # Check each park
         info_by_park_id = {}
         for park_id in parks:
-            current, maximum, availabilities_filtered, park_name = check_park(
+            info_by_park_id[park_id] = check_park(
                 park_id,
                 start_date,
                 end_date,
@@ -255,9 +267,9 @@ def process_search(search_config):
                 search_config.get('campsite_ids', ()),
                 nights=search_config.get('nights'),
                 weekends_only=search_config.get('weekends_only', False),
-                excluded_site_ids=[]
+                excluded_site_ids=[],
+                allow_mixed_sites=allow_mixed_sites,
             )
-            info_by_park_id[park_id] = (current, maximum, availabilities_filtered, park_name)
         
         # Generate human-readable output
         camping_output, has_availabilities = generate_human_output(

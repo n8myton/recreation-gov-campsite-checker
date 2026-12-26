@@ -30,6 +30,15 @@ class CampingArgumentParser(argparse.ArgumentParser):
             type=self.TypeConverter.positive_int,
         )
         self.add_argument(
+            "--allow-mixed-sites",
+            action="store_true",
+            default=False,
+            help=(
+                "Allow stays split across campsites in flexible date windows "
+                "when no single site covers the stay."
+            ),
+        )
+        self.add_argument(
             "--campsite-ids",
             type=int,
             nargs="+",

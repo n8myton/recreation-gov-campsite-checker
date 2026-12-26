@@ -1,6 +1,6 @@
 import unittest
 
-from utils.camping_argparser import CampingArgumentParser
+from src.campsite_checker.utils.camping_argparser import CampingArgumentParser
 
 
 class TestCampingArgParser(unittest.TestCase):
@@ -30,6 +30,13 @@ class TestCampingArgParser(unittest.TestCase):
         args.extend(self.start_date)
         args.extend(self.end_date)
         CampingArgumentParser().parse_args(args)
+
+    def test_allow_mixed_sites_is_opt_in(self):
+        parser = CampingArgumentParser()
+        self.assertFalse(parser.parse_args(self.default_args).allow_mixed_sites)
+        self.assertTrue(
+            parser.parse_args(self.default_args + ["--allow-mixed-sites"]).allow_mixed_sites
+        )
 
 
 if __name__ == "__main__":
