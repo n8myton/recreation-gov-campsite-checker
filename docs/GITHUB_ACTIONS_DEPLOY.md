@@ -43,7 +43,6 @@ Do this **before merging** the workflow; merging triggers the first deploy.
        -d '{"url": "YOUR_WEBHOOK_URL", "secret_token": "YOUR_WEBHOOK_SECRET"}'
      ```
 
-
 ### In GitHub
 
 10. **Settings → Actions → General**: make sure Actions are enabled (forks have them off by default).
