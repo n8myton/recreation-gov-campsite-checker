@@ -177,6 +177,21 @@ def test_search_lifecycle(app, valid_search):
     assert storage["searches"] == []
 
 
+def test_toggle_and_delete_preserve_spacing_in_existing_names(app):
+    request, _, _, _, storage = app
+    plain, spaced = {"name": "Upper Pines", "enabled": True}, {"name": " Upper Pines ", "enabled": True}
+    storage["searches"] = [plain, spaced]
+
+    toggled = request("POST", "toggle", {"name": " upper pines "})
+    assert toggled["statusCode"] == 200
+    assert json.loads(toggled["body"])["searches"] == [plain, {**spaced, "enabled": False}]
+    removed = request("POST", "delete", {"name": " UPPER PINES "})
+    assert removed["statusCode"] == 200
+    assert json.loads(removed["body"])["searches"] == [plain]
+    for action in ("toggle", "delete"):
+        assert request("POST", action, {"name": " "})["statusCode"] == 400
+
+
 def test_search_accepts_parks_nights_weekends_and_base64_body(app, valid_search):
     request, *_ = app
     data = {**valid_search, "parks": [232447, "https://recreation.gov/camping/campgrounds/232448"],

@@ -153,7 +153,7 @@ def search_name(data):
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Enter a search name.")
-    return name.strip()
+    return name
 
 
 def new_search(data, name):
@@ -258,7 +258,9 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         try:
             data = parse_body(event)
             name = search_name(data)
-            added = new_search(data, name) if action == "searches" else None
+            if action == "searches":
+                name = name.strip()
+                added = new_search(data, name)
         except ValueError as error:
             return json_response(400, {"error": str(error)})
 
