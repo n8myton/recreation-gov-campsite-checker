@@ -66,7 +66,7 @@ Do this **before merging** the workflow; merging triggers the first deploy.
 
 A function that has not run since the deploy gets a warning, not a failure. This is usual for the Telegram bot. The check never invokes a function, so it sends no messages.
 
-There is no automatic rollback. To roll back, revert the commit on `master`.
+Re-running an older run fails once `master` has moved on. There is no automatic rollback; to roll back, revert the commit on `master`.
 
 ## What the role can do
 
