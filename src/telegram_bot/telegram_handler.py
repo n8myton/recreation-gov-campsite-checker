@@ -128,6 +128,18 @@ def parse_park_input(park_input):
     # Park names are not supported - only numeric IDs and URLs
     return None
 
+def parse_permit_input(permit_input):
+    permit_input = permit_input.strip()
+    if re.fullmatch(r'[0-9]+', permit_input):
+        return permit_input
+    match = re.fullmatch(
+        r'(?:https?://)?(?:www\.)?recreation\.gov/permits/([0-9]+)(?:[/?#]\S*)?',
+        permit_input,
+        re.IGNORECASE,
+    )
+    return match.group(1) if match else None
+
+
 def get_mini_app_url(event):
     url = os.environ.get('MINI_APP_URL')
     if url:
@@ -168,10 +180,11 @@ def handle_start_command(chat_id, bot_token, mini_app_url=None):
     """Handle /start command"""
     welcome_message = """🏕️ *Welcome to Campsite Bot!*
 
-I'll help you monitor recreation.gov campsites and notify you when sites become available.
+I'll help you monitor recreation.gov campsites and wilderness permits and notify you when availability opens up.
 
 *Available Commands:*
 • `/add` - Add a new campsite search
+• `/addpermit` - Add a wilderness permit search
 • `/list` - Show your active searches
 • `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search
@@ -181,34 +194,27 @@ I'll help you monitor recreation.gov campsites and notify you when sites become 
 • `/help` - Show this help message
 
 *Getting Started:*
-1. Use `/add` to create your first search
+1. Use `/add` or `/addpermit` to create your first search
 2. I'll check every minute automatically
-3. You'll get notified here when sites are found!
+3. You'll get notified here when availability is found!
 
-Let's find you some campsites! 🎉"""
+*Example:* `/addpermit "Wilderness Trip" 2027-07-04 2027-07-06 445859`"""
 
     if mini_app_url:
         welcome_message = welcome_message.replace(
             "*Available Commands:*", "*Available Commands:*\n• `/app` - Open the Search Manager"
         ).replace(
-            "Use `/add` to create your first search",
-            "Tap *Open Search Manager* below to create your first search",
+            "Use `/add` or `/addpermit` to create your first search",
+            "Tap *Open Search Manager* below to create a campsite search, or use `/addpermit` for permits",
         )
         return send_telegram_notification(chat_id, welcome_message, bot_token, mini_app_keyboard(mini_app_url))
     return send_telegram_notification(chat_id, welcome_message, bot_token)
 
-def handle_add_command(chat_id, message_text, bot_token, bucket_name, user_id):
+def handle_add_command(chat_id, message_text, bot_token, bucket_name, user_id, permit_command=False):
     """Handle /add command with guided search creation"""
-    # Format: /add "Search Name" YYYY-MM-DD YYYY-MM-DD park_id
-    
-    # Better parsing to handle quoted search names
-    import re
-    
-    # Try to parse quoted search name first - handle both straight and curly quotes (iOS smart quotes)
-    # Straight quotes: "text" 
-    # Curly quotes: "text" (iOS default)
-    # Mixed quotes: "text" or "text" (possible edge cases)
-    quoted_pattern = r'/add\s+["""]([^"""]+)[""]\s+(\S+)\s+(\S+)\s+(.+)'
+    command = "addpermit" if permit_command else "add"
+    permit_help = '📝 *Add a Wilderness Permit Search*\n\nFormat: `/addpermit "Search Name" YYYY-MM-DD YYYY-MM-DD permit_id [division_id ...]`'
+    quoted_pattern = rf'/{command}(?:@\w+)?\s+["“”]([^"“”]+)["“”]\s+(\S+)\s+(\S+)\s+(.+)'
     match = re.match(quoted_pattern, message_text)
     
     if match:
@@ -239,7 +245,7 @@ Format: `/add "Search Name" start_date end_date park_id`
 • Example: `recreation.gov/camping/campgrounds/232448` → Park ID is `232448`
 """
             
-            return send_telegram_notification(chat_id, help_message, bot_token)
+            return send_telegram_notification(chat_id, permit_help if permit_command else help_message, bot_token)
         
         # Look for date patterns to identify where search name ends
         date_pattern = r'\d{4}-\d{2}-\d{2}'
@@ -269,7 +275,7 @@ I couldn't find valid dates in your command.
 
 *Park ID required - find it in the recreation.gov campground URL*"""
             
-            return send_telegram_notification(chat_id, help_message, bot_token)
+            return send_telegram_notification(chat_id, permit_help if permit_command else help_message, bot_token)
         
         # Check if we have a second date
         if date_start_index + 1 < len(parts) and re.match(date_pattern, parts[date_start_index + 1]):
@@ -293,7 +299,7 @@ I found only one date. Please provide both start and end dates.
 • `/add "Yosemite Trip" 2025-07-04 2025-07-06 232448`
 • `/add Jtree 2025-07-04 2025-07-06 232472`"""
             
-            return send_telegram_notification(chat_id, help_message, bot_token)
+            return send_telegram_notification(chat_id, permit_help if permit_command else help_message, bot_token)
         
         # Validate we have all required parts
         if not search_name or not search_name.strip():
@@ -303,7 +309,7 @@ Please provide a name for your search.
 
 *Format:* `/add "Search Name" start_date end_date park_id`"""
             
-            return send_telegram_notification(chat_id, help_message, bot_token)
+            return send_telegram_notification(chat_id, permit_help if permit_command else help_message, bot_token)
             
         if not park_input or not park_input.strip():
             help_message = """❌ *Missing Park Information*
@@ -318,7 +324,7 @@ Please provide the park ID number.
 
 *Find Park IDs:* Visit recreation.gov, search for your campground, and copy the ID from the URL."""
             
-            return send_telegram_notification(chat_id, help_message, bot_token)
+            return send_telegram_notification(chat_id, permit_help if permit_command else help_message, bot_token)
         
         search_name = search_name.strip()
         park_input = park_input.strip()
@@ -328,11 +334,21 @@ Please provide the park ID number.
         search_name = search_name.strip('"').strip('\u201c').strip('\u201d')
         
     try:
+        resource_input, *division_ids = park_input.strip().split()
+        permit_id = parse_permit_input(resource_input)
+        is_permit = permit_command or (permit_id is not None and not resource_input.isdigit())
+        if is_permit and (not permit_id or any(not re.fullmatch(r'[0-9]+', div) for div in division_ids)):
+            return send_telegram_notification(
+                chat_id, "❌ Use a numeric permit ID or recreation.gov permit URL and numeric division IDs.", bot_token
+            )
+
         # Validate dates
         try:
             start_dt = datetime.strptime(start_date, '%Y-%m-%d')
             end_dt = datetime.strptime(end_date, '%Y-%m-%d')
-            if start_dt >= end_dt:
+            if is_permit and start_dt > end_dt:
+                raise ValueError("End date must be on or after start date")
+            if not is_permit and start_dt >= end_dt:
                 raise ValueError("End date must be after start date")
             # Allow dates that are today or in the future (give some flexibility)
             today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -342,8 +358,8 @@ Please provide the park ID number.
             return send_telegram_notification(chat_id, f"❌ Invalid date: {str(e)}", bot_token)
         
         # Parse park
-        park_id = parse_park_input(park_input)
-        if not park_id:
+        park_id = None if is_permit else parse_park_input(park_input)
+        if not is_permit and not park_id:
             return send_telegram_notification(
                 chat_id, 
                 f"❌ Invalid park ID '{park_input}'. Please use a numeric park ID from recreation.gov URLs (e.g., 232448).",
@@ -359,17 +375,17 @@ Please provide the park ID number.
         new_search = {
             "name": search_name,
             "enabled": True,
-            "parks": [park_id],
             "start_date": start_date,
             "end_date": end_date,
-            "campsite_type": None,
-            "campsite_ids": [],
-            "nights": (end_dt - start_dt).days,
             "weekends_only": False,
             "priority": "normal",
             "created_at": datetime.now().isoformat(),
             "last_availability_state": None  # Initialize state tracking for smart notifications
         }
+        if is_permit:
+            new_search.update(search_type="permit", permits=[permit_id], division_ids=division_ids, group_size=1)
+        else:
+            new_search.update(parks=[park_id], campsite_type=None, campsite_ids=[], nights=(end_dt - start_dt).days)
         
         # Check for duplicate names (case-insensitive)
         existing_names = [s["name"].lower() for s in config["searches"]]
@@ -384,13 +400,15 @@ Please provide the park ID number.
         config["searches"].append(new_search)
         
         if save_user_config(bucket_name, user_id, config):
+            resource = f"🏔️ *Permit:* {permit_id}" if is_permit else f"🏕️ *Park:* {park_id}"
+            availability = "permits" if is_permit else "sites"
             success_message = f"""✅ *Added "{search_name}"!*
 
 📅 *Dates:* {start_date} to {end_date}
-🏕️ *Park:* {park_id}
+{resource}
 🔔 *Status:* Enabled
 
-I'll check this search every minute and notify you when sites become available! 🎉
+I'll check this search every minute and notify you when {availability} become available! 🎉
 
 Use `/list` to see all your searches."""
             
@@ -411,23 +429,27 @@ def handle_list_command(chat_id, bot_token, bucket_name, user_id):
     if not searches:
         message = """📋 *Your Searches*
 
-You don't have any campsite searches yet!
+You don't have any campsite searches yet, and no wilderness permit searches are configured.
 
-Use `/add` to create your first search and start monitoring campsites. 🏕️"""
+Use `/add` to monitor campsites or `/addpermit` to monitor wilderness permits."""
         return send_telegram_notification(chat_id, message, bot_token)
     
     message_parts = ["📋 *Your Searches*\n"]
     
     for i, search in enumerate(searches, 1):
         status = "🟢 Enabled" if search.get("enabled", True) else "🔴 Disabled"
-        parks_text = ", ".join(search["parks"])
-        
         search_text = f"""*{i}. {search["name"]}*
 {status}
 📅 {search["start_date"]} to {search["end_date"]}
-🏕️ Parks: {parks_text}
-🌙 Nights: {search.get("nights", "auto")}
 """
+        if search.get("search_type") == "permit":
+            permit_ids = search.get("permits") or search.get("parks", [])
+            search_text += f"🏔️ Permits: {', '.join(map(str, permit_ids))}\n"
+            if search.get("division_ids"):
+                search_text += f"Division(s): {', '.join(map(str, search['division_ids']))}\n"
+        else:
+            parks_text = ", ".join(search["parks"])
+            search_text += f"🏕️ Parks: {parks_text}\n🌙 Nights: {search.get('nights', 'auto')}\n"
         message_parts.append(search_text)
     
     message_parts.append("\nUse `/toggle <name>` to enable/disable or `/delete <name>` to remove.")
@@ -603,7 +625,9 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
     print(f"🔍 DEBUG: Found {len(enabled_searches)} enabled searches")
     
     # Send initial status message
-    status_message = f"🔍 Checking {len(enabled_searches)} search(es) for available campsites...\n\nThis may take a few moments."
+    has_permit_search = any(search.get("search_type") == "permit" for search in enabled_searches)
+    resources = "campsites and wilderness permits" if has_permit_search else "campsites"
+    status_message = f"🔍 Checking {len(enabled_searches)} search(es) for available {resources}...\n\nThis may take a few moments."
     print(f"🔍 DEBUG: Sending initial status message")
     send_telegram_notification(chat_id, status_message, bot_token)
     
@@ -744,6 +768,8 @@ def telegram_bot_handler(event, context):
                 handle_start_command(chat_id, bot_token, mini_app_url)
             if mini_app_url:
                 set_chat_menu_button(chat_id, bot_token, mini_app_url)
+        elif re.match(r'/addpermit(?:@\w+)?(?:\s|$)', text):
+            handle_add_command(chat_id, text, bot_token, bucket_name, user_id, permit_command=True)
         elif text.startswith('/add'):
             handle_add_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/list'):
@@ -764,6 +790,7 @@ def telegram_bot_handler(event, context):
 
 *Available Commands:*
 • `/add` - Add a new campsite search
+• `/addpermit` - Add a wilderness permit search
 • `/list` - Show your active searches  
 • `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search
