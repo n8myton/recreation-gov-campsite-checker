@@ -36,6 +36,8 @@ FATAL_PATTERNS = (
     "Lambda execution failed",
     "Error in Telegram bot handler",
 )
+# Matched only against Lambda's REPORT lines, so user text can't trigger them.
+FAILED_REPORT_PATTERNS = ("Status: timeout", "Status: error")
 
 
 def aws(*args):
@@ -122,6 +124,10 @@ def main(deployment_dir=DEPLOYMENT_DIR):
             count = sum(pattern in message for message in messages)
             if count:
                 problems[name].append(f"'{pattern}' appears in {count} log event(s)")
+        for pattern in FAILED_REPORT_PATTERNS:
+            count = sum(m.startswith("REPORT ") and pattern in m for m in messages)
+            if count:
+                problems[name].append(f"'{pattern}' appears in {count} REPORT line(s)")
         if not invocations:
             print(f"::warning::{name} has not run since the deploy, so its logs prove nothing yet")
 

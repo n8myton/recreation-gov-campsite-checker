@@ -80,6 +80,19 @@ def test_fatal_log_line_fails_without_printing_it(monkeypatch, packages, capsys)
     assert "secret-token" not in output
 
 
+@pytest.mark.parametrize("status", ["timeout", "error"])
+def test_failed_report_status_fails(monkeypatch, packages, status):
+    report = f"REPORT RequestId: abc\tDuration: 3000 ms\tStatus: {status}"
+    fake_aws(monkeypatch, packages, {"campbot": [HEALTHY[0], report], "campbot-telegram-bot": []})
+    assert verify.main(packages) == 1
+
+
+def test_status_text_outside_report_lines_is_ignored(monkeypatch, packages):
+    logs = {"campbot": HEALTHY + ["search named Status: error"], "campbot-telegram-bot": []}
+    fake_aws(monkeypatch, packages, logs)
+    assert verify.main(packages) == 0
+
+
 @pytest.mark.parametrize("override", [{"Sha": "stale"}, {"Update": "Failed"}, {"State": "Failed"}])
 def test_bad_function_state_fails(monkeypatch, packages, override):
     fake_aws(monkeypatch, packages, {name: HEALTHY for name in verify.FUNCTIONS}, **override)
