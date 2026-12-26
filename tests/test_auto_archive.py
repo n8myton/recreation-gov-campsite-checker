@@ -285,6 +285,25 @@ def test_archived_command_lists_search_details_as_plain_text(monkeypatch):
     assert text.count("Archived on:") == 1
 
 
+def test_archived_command_truncates_whole_entries_and_counts_remaining(monkeypatch):
+    searches = [
+        {"name": f"Trip {i}", "start_date": "2025-06-23", "end_date": "2025-06-27", "parks": ["111111"]}
+        for i in range(100)
+    ]
+    monkeypatch.setattr(telegram, "load_user_config", Mock(return_value={"archived_searches": searches}))
+    send = Mock()
+    monkeypatch.setattr(telegram, "send_telegram_notification", send)
+
+    telegram.handle_archived_command(123, "test-token", "config-bucket", 42)
+
+    send.assert_called_once()
+    text = send.call_args.args[1]
+    shown = text.count("Parks: 111111")
+    assert 0 < shown < len(searches)
+    assert len(text) <= 4000
+    assert text.endswith(f"\n\n... and {len(searches) - shown} more archived search(es)")
+
+
 def telegram_event(command):
     return {"body": json.dumps({"message": {"chat": {"id": 123}, "from": {"id": 42}, "text": command}})}
 

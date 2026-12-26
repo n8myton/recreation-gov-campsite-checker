@@ -400,7 +400,8 @@ def handle_archived_command(chat_id, bot_token, bucket_name, user_id):
             chat_id, "📦 You don't have any archived searches yet. Expired searches will appear here automatically.", bot_token
         )
 
-    message_parts = ["📦 Your Archived Searches"]
+    message = "📦 Your Archived Searches"
+    footer = f"\n\n... and {len(searches)} more archived search(es)"
     for i, search in enumerate(searches, 1):
         name = search.get("name", "Unnamed Search")
         start_date = search.get("start_date", "Unknown")
@@ -410,10 +411,15 @@ def handle_archived_command(chat_id, bot_token, bucket_name, user_id):
         if search.get("archived_at"):
             archived_date = search["archived_at"].split("T", 1)[0]
             entry += f"\n📦 Archived on: {archived_date}"
-        message_parts.append(entry)
+        remaining = len(searches) - i
+        next_footer = f"\n\n... and {remaining} more archived search(es)" if remaining else ""
+        candidate = f"{message}\n\n{entry}"
+        if len(candidate) + len(next_footer) > 4000:
+            break
+        message = candidate
+        footer = next_footer
 
-    message = "\n\n".join(message_parts)
-    return send_telegram_notification(chat_id, message, bot_token, parse_mode=None)
+    return send_telegram_notification(chat_id, message + footer, bot_token, parse_mode=None)
 
 def handle_toggle_command(chat_id, message_text, bot_token, bucket_name, user_id):
     """Handle /toggle command"""
