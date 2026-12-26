@@ -56,13 +56,24 @@ You should see your webhook URL and `pending_update_count: 0`.
 
 Both Lambda functions need the bot token:
 
+Set `ALLOWED_TELEGRAM_USER_IDS` on the `campbot-telegram-bot` Lambda (AWS
+Console → **Configuration** → **Environment variables**, or the CLI below).
+To find your numeric Telegram user ID, send `/start` to your bot and look
+in CloudWatch Logs (`/aws/lambda/campbot-telegram-bot`) for
+`Ignoring message from unauthorized Telegram user` at the time you sent it.
+Use the ID at the end of that line. For a private bot, set just your ID; to
+allow more people, separate their IDs with commas. The bot silently ignores
+everyone else and replies to no one if the list is missing, empty, or
+contains no valid IDs.
+
 ```bash
 # For Telegram Bot Lambda
 aws lambda update-function-configuration \
   --function-name campbot-telegram-bot \
   --environment Variables='{
     "TELEGRAM_BOT_TOKEN":"YOUR_BOT_TOKEN",
-    "CONFIG_BUCKET":"your-s3-bucket-name"
+    "CONFIG_BUCKET":"your-s3-bucket-name",
+    "ALLOWED_TELEGRAM_USER_IDS":"YOUR_NUMERIC_TELEGRAM_USER_ID"
   }'
 
 # For Campsite Checker Lambda
