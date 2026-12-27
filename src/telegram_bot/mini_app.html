@@ -202,6 +202,13 @@
     @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
     .radar-toolbar, .radar-card, .calendar, .available { display: grid; gap: 10px; }
     .radar-toolbar { margin-bottom: 12px; }
+    .radar-toolbar .segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #favorite-options { max-height: 250px; overflow-y: auto; }
+    .favorite-choice { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; border-radius: 10px; cursor: pointer; }
+    .favorite-choice input { width: 20px; height: 20px; accent-color: var(--accent); }
+    .combined-details .book { margin-inline-end: 12px; }
+    .combined-days.weekends { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .combined-days .day-tile:disabled { opacity: 1; }
     .radar-top, .calendar-top, .site-top { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
     .radar-top h3 { margin-bottom: 3px; }
     .radar-top .chip { border-radius: 10px; text-align: center; }
@@ -273,16 +280,27 @@
     </div>
     <div class="panel radar-toolbar">
       <div class="presets" role="group" aria-label="Availability timeframe">
-        <button type="button" data-weeks="2" aria-pressed="false">Next 2 Weeks</button>
-        <button type="button" data-weeks="4" aria-pressed="true">Next 4 Weeks</button>
-        <button type="button" data-weeks="6" aria-pressed="false">Next 6 Weeks</button>
+        <button type="button" data-weeks="2" aria-pressed="false">2 Weeks</button>
+        <button type="button" data-weeks="4" aria-pressed="true">4 Weeks</button>
+        <button type="button" data-weeks="6" aria-pressed="false">6 Weeks</button>
+        <button type="button" data-weeks="12" aria-pressed="false">3 Months</button>
+        <button type="button" data-weeks="24" aria-pressed="false">6 Months</button>
       </div>
       <label class="option"><span>Weekends only<span class="muted">Show Friday and Saturday nights.</span></span><input id="radar-weekends" type="checkbox"></label>
-      <button id="favorite-add" type="button" aria-controls="favorite-picker" aria-expanded="false">＋ Add Favorite</button>
+      <label class="option"><span>Fri–Sat alerts for favorites<span class="muted">Notify me in Telegram when any favorite has an open Friday + Saturday combo.</span></span><input id="favorite-alerts" type="checkbox" disabled></label>
+      <div class="segments" role="group" aria-label="Favorites calendar view">
+        <button type="button" data-radar-view="combined" aria-pressed="true">All combined</button>
+        <button type="button" data-radar-view="campgrounds" aria-pressed="false">By campground</button>
+      </div>
+      <button id="favorite-add" type="button" aria-controls="favorite-picker" aria-expanded="false">+ Add Favorite</button>
       <div id="favorite-picker" class="stack" hidden>
         <label>Find a campground<input id="favorite-query" type="search" placeholder="Name, Recreation.gov URL, or park ID"></label>
         <p id="favorite-lookup-status" class="muted" role="status"></p>
         <div id="favorite-options" class="stack"></div>
+        <div class="radar-actions">
+          <button id="favorite-submit" type="button" class="primary" disabled>Add selected (0)</button>
+          <button id="favorite-done" type="button">Done</button>
+        </div>
       </div>
     </div>
     <p id="explore-error" class="notice" role="alert" hidden></p>
@@ -403,7 +421,9 @@
   const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   let searches = [], archives = [], filter = 'all', kind = 'campground', selected = null, autoName = '';
   let demo = false, loaded = false, busy = false, lookupTimer, lookupVersion = 0, toastTimer, pendingDelete;
-  let favorites = [], weeks = 4, radarVersion = 0, favoriteTimer, favoriteVersion = 0, favoriteBusy = false;
+  let favorites = [], weeks = 4, radarVersion = 0, radarView = 'combined', radarData, radarDate = '';
+  let favoriteTimer, favoriteVersion = 0, favoriteOptions = [], favoriteAlertsEnabled = false;
+  const selectedFavorites = new Map();
   let calendarMonth, pickingEnd = false;
   const checkedResults = new Map();
   const starterParks = [
@@ -487,6 +507,8 @@
     check.disabled = busy || !searches.some((search) => search.enabled !== false);
     save.disabled = busy || !loaded;
     list.querySelectorAll('.actions button, .retry').forEach((control) => control.disabled = busy);
+    get('favorite-alerts').disabled = busy || !loaded;
+    updateFavoriteSubmit();
   }
 
   function loading(control, label, text, value) {
@@ -813,19 +835,56 @@
     return panel;
   }
 
-  function watchPark(park) {
+  function watchPark(park, night) {
     setKind('campground');
     clearCampground(false);
     selectCampground(park, false);
+    if (night) {
+      start.value = night;
+      end.value = iso(Date.parse(night) + day);
+      nights.value = 1;
+      weekends.checked = false;
+      calendarMonth = monthAt(Date.parse(night));
+      pickingEnd = false;
+      for (const control of presets) control.setAttribute('aria-pressed', false);
+      dateSummary();
+    }
     show('new', true);
   }
 
   async function refreshRadar() {
     const version = ++radarVersion;
-    const selectedWeeks = weeks;
+    const start = today();
+    const range = {
+      start_date: start, end_date: iso(Date.parse(start) + weeks * 7 * day),
+      weekends_only: String(get('radar-weekends').checked),
+      include_all_sites: 'true',
+    };
+    const jobs = favorites.map((park) => ({park}));
+    radarData = {range, jobs, pending: Boolean(jobs.length)};
+    radarDate = '';
+    renderRadar();
+    const fetchJob = async (job) => {
+      try {
+        job.result = await api('availability', undefined, {...range, park_id: job.park.id});
+      } catch (error) {
+        job.error = error.message;
+      }
+    };
+    for (let index = 0; index < jobs.length && version === radarVersion; index += 3) {
+      await Promise.all(jobs.slice(index, index + 3).map(fetchJob));
+    }
+    if (version !== radarVersion || !jobs.length) return;
+    radarData.pending = false;
+    renderRadar();
+  }
+
+  function renderRadar() {
+    if (!radarData) return;
+    const {range, jobs, pending} = radarData;
     const radar = get('radar');
     radar.replaceChildren();
-    if (!favorites.length) {
+    if (!jobs.length) {
       const empty = element('article', undefined, 'panel empty');
       empty.append(element('h3', 'No favorite places yet'),
         element('p', 'Add a favorite campground to start seeing open sites here.', 'muted'),
@@ -833,53 +892,157 @@
       radar.append(empty);
       return;
     }
-    const range = {
-      start_date: today(), end_date: iso(Date.parse(today()) + selectedWeeks * 7 * day),
-      weekends_only: String(get('radar-weekends').checked),
-    };
-    const jobs = favorites.map((park) => {
+    if (pending) {
+      radar.append(element('p', 'Checking favorite campgrounds…', 'muted'));
+      return;
+    }
+    if (radarView === 'combined') {
+      renderCombined(radar, range, jobs);
+      return;
+    }
+    for (const {park, result, error} of jobs) {
       const card = element('article', undefined, 'panel radar-card');
       const top = element('div', undefined, 'radar-top');
       const title = element('div');
       title.append(element('h3', park.name), element('p', parkLocation(park) || '#' + park.id, 'muted'));
-      const badge = element('span', 'Checking…', 'chip');
+      const badge = element('span', error ? 'Unavailable' : result.total_open_sites
+        ? quantity(result.total_open_sites, 'open site') + ' · ' + quantity(result.days.filter((night) => night.open_count).length, 'open night')
+        : 'No openings in ' + weeks + ' weeks', 'chip');
       top.append(title, badge);
       const actions = element('div', undefined, 'radar-actions');
       actions.append(button('Watch', () => watchPark(park)),
         button('Remove favorite', () => updateFavorites({action: 'remove', park_id: park.id}), 'danger-text'));
       card.append(top, actions);
+      if (error) card.append(element('p', error, 'muted'), button('Retry availability', refreshRadar));
+      else card.append(availabilityPanel(result, true));
       radar.append(card);
-      return {park, card, badge};
-    });
-    const fetchJob = async ({park, card, badge}) => {
-      try {
-        const result = await api('availability', undefined, {...range, park_id: park.id});
-        if (version !== radarVersion) return;
-        badge.textContent = result.total_open_sites
-          ? quantity(result.total_open_sites, 'open site') + ' · ' + quantity(result.days.filter((night) => night.open_count).length, 'open night')
-          : 'No openings in ' + selectedWeeks + ' weeks';
-        card.append(availabilityPanel(result, true));
-      } catch (error) {
-        if (version !== radarVersion) return;
-        badge.textContent = 'Unavailable';
-        card.append(element('p', error.message, 'muted'), button('Retry availability', refreshRadar));
-      }
-    };
-    for (let index = 0; index < jobs.length && version === radarVersion; index += 3) {
-      await Promise.all(jobs.slice(index, index + 3).map(fetchJob));
     }
   }
 
-  function favoriteOptions(parks) {
-    const options = parks.filter((park) => !favorites.some((favorite) => park.id === favorite.id));
-    get('favorite-options').replaceChildren(...options.map((park) => {
-      const control = button(undefined, () => updateFavorites({action: 'add', park}), 'result');
+  function renderCombined(radar, range, jobs) {
+    const unavailable = jobs.filter((job) => job.error);
+    if (unavailable.length) {
+      const warning = element('div', undefined, 'panel stack');
+      warning.append(element('p', 'Could not check: ' + unavailable.map(({park}) => park.name).join(', ') + '.', 'muted'),
+        button('Retry availability', refreshRadar));
+      radar.append(warning);
+      if (unavailable.length === jobs.length) return;
+    }
+    const byDate = new Map();
+    for (const {park, result} of jobs) {
+      if (!result) continue;
+      const openings = new Map();
+      for (const site of result.sites) {
+        for (const date of site.available_dates) {
+          if (!openings.has(date)) openings.set(date, []);
+          openings.get(date).push(site);
+        }
+      }
+      for (const {date, open_count: count} of result.days) {
+        if (!count) continue;
+        if (!byDate.has(date)) byDate.set(date, []);
+        byDate.get(date).push({park, count, sites: openings.get(date) || []});
+      }
+    }
+    const saturdays = [...byDate.keys()].filter((date) => new Date(date).getUTCDay() === 6).length;
+    const summary = element('div', undefined, 'panel stack');
+    summary.append(element('h3', quantity(byDate.size, 'open night') + ' · ' + quantity(saturdays, 'open Saturday')),
+      element('p', byDate.size ? 'Each tile shows open sites and campgrounds. Tap an open night for details.' :
+        'No openings found in the selected dates.', 'muted'));
+    radar.append(summary);
+
+    const weekendsOnly = range.weekends_only === 'true';
+    const details = new Map();
+    const tiles = new Map();
+    function selectNight(date) {
+      radarDate = date;
+      for (const [night, tile] of tiles) tile.setAttribute('aria-pressed', night === date);
+      for (const [month, panel] of details) panel.hidden = month !== date.slice(0, 7);
+      if (!date) return;
+      const panel = details.get(date.slice(0, 7));
+      panel.replaceChildren(element('h3', weekdayFormat.format(Date.parse(date)) + ', ' + dateWithYear.format(Date.parse(date))));
+      for (const {park, count, sites} of byDate.get(date)) {
+        const row = element('article', undefined, 'site-row');
+        const top = element('div', undefined, 'site-top');
+        const title = element('div');
+        title.append(element('strong', park.name), element('p', quantity(count, 'open site'), 'muted'));
+        top.append(title, button('Watch', () => watchPark(park, date)));
+        row.append(top);
+        for (const site of sites) {
+          const link = element('a', 'Site ' + site.site + ' ↗', 'book');
+          link.href = site.booking_url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.setAttribute('aria-label', 'Book site ' + site.site + ' at ' + park.name + ' on Recreation.gov');
+          row.append(link);
+        }
+        panel.append(row);
+      }
+    }
+
+    let month = '', grid;
+    for (let stamp = Date.parse(range.start_date); stamp < Date.parse(range.end_date); stamp += day) {
+      const weekday = new Date(stamp).getUTCDay();
+      if (weekendsOnly && weekday !== 5 && weekday !== 6) continue;
+      const date = iso(stamp);
+      if (month !== date.slice(0, 7)) {
+        month = date.slice(0, 7);
+        const card = element('article', undefined, 'panel stack');
+        grid = element('div', undefined, 'day-grid combined-days' + (weekendsOnly ? ' weekends' : ''));
+        const panel = element('div', undefined, 'site-list combined-details');
+        panel.setAttribute('aria-live', 'polite');
+        details.set(month, panel);
+        card.append(element('h3', monthFormat.format(stamp)), grid, panel);
+        radar.append(card);
+      }
+      const parks = byDate.get(date) || [];
+      const count = parks.reduce((total, park) => total + park.count, 0);
+      const tile = button(undefined, () => selectNight(radarDate === date ? '' : date),
+        'day-tile ' + (count > 3 ? 'many' : count ? 'some' : ''));
+      tile.style.gridColumnStart = weekendsOnly ? weekday - 4 : weekday + 1;
+      tile.disabled = !count;
+      tile.setAttribute('aria-label', weekdayFormat.format(stamp) + ', ' + dateWithYear.format(stamp) + ', ' +
+        quantity(count, 'open site') + ' at ' + quantity(parks.length, 'campground') +
+        (unavailable.length ? ' among checked campgrounds' : ''));
+      tile.append(element('span', weekdayFormat.format(stamp)), element('span', date.slice(8)),
+        element('strong', unavailable.length && !count ? '—' : String(count)));
+      if (count) tile.append(element('span', parks.length + (parks.length === 1 ? ' park' : ' parks')));
+      grid.append(tile);
+      if (count) tiles.set(date, tile);
+    }
+    selectNight(byDate.has(radarDate) ? radarDate : '');
+  }
+
+  function updateFavoriteSubmit() {
+    const submit = get('favorite-submit');
+    submit.textContent = 'Add selected (' + selectedFavorites.size + ')';
+    submit.disabled = busy || !loaded || !selectedFavorites.size;
+  }
+
+  function renderFavoriteOptions() {
+    const container = get('favorite-options');
+    const scroll = container.scrollTop;
+    const savedIds = new Set(favorites.map((park) => park.id));
+    container.replaceChildren(...favoriteOptions.map((park) => {
+      const saved = savedIds.has(park.id);
+      const control = element('label', undefined, 'result favorite-choice');
+      const check = element('input');
+      check.type = 'checkbox';
+      check.checked = saved || selectedFavorites.has(park.id);
+      check.disabled = saved;
+      check.addEventListener('change', () => {
+        if (check.checked) selectedFavorites.set(park.id, park);
+        else selectedFavorites.delete(park.id);
+        updateFavoriteSubmit();
+      });
       const description = element('span', park.name);
       description.append(element('span', [parkLocation(park), '#' + park.id].filter(Boolean).join(' · '), 'muted'));
-      control.append(description, element('span', '＋', 'chip'));
+      control.append(check, description);
+      if (saved) control.append(element('span', 'Saved', 'chip'));
       return control;
     }));
-    return options.length;
+    container.scrollTop = scroll;
+    updateFavoriteSubmit();
   }
 
   function openFavoritePicker(open) {
@@ -891,6 +1054,8 @@
       get('favorite-query').focus();
     } else {
       ++favoriteVersion;
+      selectedFavorites.clear();
+      get('favorite-add').focus();
     }
   }
 
@@ -899,14 +1064,17 @@
     const version = ++favoriteVersion;
     const query = get('favorite-query').value.trim();
     const status = get('favorite-lookup-status');
-    favoriteOptions(query ? [] : starterParks);
+    favoriteOptions = query ? [] : starterParks;
+    renderFavoriteOptions();
     status.textContent = query ? 'Looking up campgrounds…' : 'Popular places to get you started';
     if (!query) return;
     favoriteTimer = setTimeout(async () => {
       try {
         const response = await api('campgrounds', undefined, {q: query});
         if (version !== favoriteVersion) return;
-        status.textContent = favoriteOptions(response.results) ? 'Choose a campground to favorite.' : 'No new campgrounds found.';
+        favoriteOptions = response.results;
+        renderFavoriteOptions();
+        status.textContent = favoriteOptions.length ? 'Choose campgrounds to favorite.' : 'No campgrounds found.';
       } catch (error) {
         if (version === favoriteVersion) status.textContent = error.message;
       }
@@ -914,20 +1082,37 @@
   }
 
   async function updateFavorites(data) {
-    if (favoriteBusy || busy || !loaded) return;
-    favoriteBusy = true;
+    if (busy || !loaded) return;
     setBusy(true);
     notice('explore-error');
     try {
       favorites = (await api('favorites', data)).favorites;
-      openFavoritePicker(false);
-      get('favorite-add').focus();
+      for (const park of favorites) selectedFavorites.delete(park.id);
+      renderFavoriteOptions();
       refreshRadar();
-      toast(data.action === 'add' ? 'Favorite added' : 'Favorite removed');
+      toast(data.action === 'add_many' ? 'Favorites added' : 'Favorite removed');
     } catch (error) {
       notice('explore-error', error.message);
     } finally {
-      favoriteBusy = false;
+      setBusy(false);
+    }
+  }
+
+  async function updateFavoriteAlerts() {
+    const control = get('favorite-alerts');
+    if (busy || !loaded) {
+      control.checked = favoriteAlertsEnabled;
+      return;
+    }
+    setBusy(true);
+    notice('explore-error');
+    try {
+      const response = await api('favorite_alerts', {enabled: control.checked});
+      favoriteAlertsEnabled = response.favorite_weekend_alerts.enabled;
+    } catch (error) {
+      notice('explore-error', error.message);
+    } finally {
+      control.checked = favoriteAlertsEnabled;
       setBusy(false);
     }
   }
@@ -1099,12 +1284,28 @@
   get('explore-tab').addEventListener('click', () => show('explore'));
   get('favorite-add').addEventListener('click', () => openFavoritePicker(get('favorite-picker').hidden));
   get('favorite-query').addEventListener('input', lookupFavorite);
+  get('favorite-submit').addEventListener('click', () =>
+    updateFavorites({action: 'add_many', parks: [...selectedFavorites.values()]}));
+  get('favorite-done').addEventListener('click', () => openFavoritePicker(false));
+  get('favorite-alerts').addEventListener('change', updateFavoriteAlerts);
   get('radar-weekends').addEventListener('change', () => { if (loaded) refreshRadar(); });
   for (const control of document.querySelectorAll('[data-weeks]')) {
     control.addEventListener('click', () => {
-      weeks = Number(control.dataset.weeks);
+      const selectedWeeks = Number(control.dataset.weeks);
+      if (weeks === selectedWeeks) return;
+      weeks = selectedWeeks;
       for (const option of document.querySelectorAll('[data-weeks]')) option.setAttribute('aria-pressed', option === control);
       if (loaded) refreshRadar();
+    });
+  }
+  for (const control of document.querySelectorAll('[data-radar-view]')) {
+    control.addEventListener('click', () => {
+      if (radarView === control.dataset.radarView) return;
+      radarView = control.dataset.radarView;
+      for (const option of document.querySelectorAll('[data-radar-view]')) {
+        option.setAttribute('aria-pressed', option === control);
+      }
+      renderRadar();
     });
   }
 
@@ -1200,6 +1401,8 @@
     searches = response.searches;
     archives = response.archived_searches || [];
     favorites = response.favorites || [];
+    favoriteAlertsEnabled = response.favorite_weekend_alerts.enabled;
+    get('favorite-alerts').checked = favoriteAlertsEnabled;
     if (filter === 'archived' && !archives.length) filter = 'all';
     loaded = true;
     render();

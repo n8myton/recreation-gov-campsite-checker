@@ -18,6 +18,9 @@ DEMO_PARKS = [
     {"id": "232447", "name": "Upper Pines", "parent_name": "Yosemite National Park", "state": "CA"},
     {"id": "232471", "name": "Jumbo Rocks", "parent_name": "Joshua Tree National Park", "state": "CA"},
     {"id": "233116", "name": "Kirk Creek", "parent_name": "Big Sur", "state": "CA"},
+    {"id": "232472", "name": "Indian Cove", "parent_name": "Joshua Tree National Park", "state": "CA"},
+    {"id": "232473", "name": "Black Rock", "parent_name": "Joshua Tree National Park", "state": "CA"},
+    {"id": "251973", "name": "Ryan", "parent_name": "Joshua Tree National Park", "state": "CA"},
 ]
 
 
@@ -43,7 +46,8 @@ def demo_availability_month(park_id, month):
             "availabilities": {
                 night.isoformat(): "Available"
                 for offset in range((next_month - month).days)
-                if ((night := month + timedelta(days=offset)).toordinal() + int(park_id)) % 11
+                if (night := month + timedelta(days=offset)).toordinal() % 13 not in (2, 5)
+                and (night.toordinal() + int(park_id)) % 11
                 in ((index + 1) % 11, (index + 2) % 11, 2 + index % 3)
             },
         }
@@ -64,7 +68,8 @@ def main():
     config = {"searches": [], "archived_searches": []}
     if args.demo:
         os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
-        config["favorites"] = DEMO_PARKS.copy()
+        config["favorites"] = DEMO_PARKS[:3]
+        config["favorite_weekend_alerts"] = {"enabled": False, "weeks": 12}
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),

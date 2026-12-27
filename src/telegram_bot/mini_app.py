@@ -140,8 +140,8 @@ def availability_window(start_date, end_date):
     if end <= start:
         raise ValueError("Check-out must be after check-in.")
     months = (end - timedelta(days=1)).replace(day=1)
-    if (months.year - start.year) * 12 + months.month - start.month >= 3:
-        raise ValueError("Choose dates within at most three calendar months.")
+    if (months.year - start.year) * 12 + months.month - start.month >= 7:
+        raise ValueError("Choose dates within at most seven calendar months.")
     return start, end
 
 
@@ -167,7 +167,7 @@ def availability_stretches(dates):
     return stretches
 
 
-def fetch_campground_availability(park_id, start_date, end_date, *, weekends_only=False,
+def fetch_campground_availability(park_id, start_date, end_date, *, weekends_only=False, include_all_sites=False,
                                   fetch_month=fetch_availability_month):
     park_id = campground_id(park_id)
     if not park_id:
@@ -211,7 +211,7 @@ def fetch_campground_availability(park_id, start_date, end_date, *, weekends_onl
     return {
         "park_id": park_id, "start_date": start.isoformat(), "end_date": end.isoformat(),
         "days": [{"date": night, "open_count": count} for night, count in counts.items()],
-        "sites": ordered[:40], "total_open_sites": len(ordered),
+        "sites": ordered if include_all_sites else ordered[:40], "total_open_sites": len(ordered),
         "park_url": f"{RECREATION_URL}/camping/campgrounds/{park_id}",
     }
 
@@ -223,22 +223,45 @@ def change_favorites(favorites, data):
         if not park_id:
             raise ValueError("Enter a valid campground ID.")
         return [park for park in favorites if park["id"] != park_id]
-    if change != "add":
-        raise ValueError("Choose add or remove.")
-    park = data.get("park")
-    if not isinstance(park, dict):
-        raise ValueError("Select a campground to favorite.")
-    park_id = campground_id(park.get("id"))
-    name = park.get("name")
-    if not park_id or not isinstance(name, str) or not name.strip():
-        raise ValueError("Select a campground with a name and valid ID.")
-    if any(item["id"] == park_id for item in favorites):
-        return favorites
-    if len(favorites) >= 12:
-        raise ValueError("You can save up to 12 favorite campgrounds.")
-    details = {key: park[key].strip()[:160] for key in ("parent_name", "city", "state")
-               if isinstance(park.get(key), str) and park[key].strip()}
-    return [*favorites, {"id": park_id, "name": name.strip()[:160], **details}]
+    if change == "add":
+        parks = [data.get("park")]
+    elif change == "add_many":
+        parks = data.get("parks")
+        if not isinstance(parks, list):
+            raise ValueError("Select campgrounds to favorite.")
+    else:
+        raise ValueError("Choose add, add_many, or remove.")
+    updated = favorites.copy()
+    saved_ids = {park["id"] for park in favorites}
+    for park in parks:
+        if not isinstance(park, dict):
+            raise ValueError("Select a campground to favorite.")
+        park_id = campground_id(park.get("id"))
+        name = park.get("name")
+        if not park_id or not isinstance(name, str) or not name.strip():
+            raise ValueError("Select a campground with a name and valid ID.")
+        if park_id in saved_ids:
+            continue
+        if len(updated) >= 12:
+            raise ValueError("You can save up to 12 favorite campgrounds.")
+        details = {key: park[key].strip()[:160] for key in ("parent_name", "city", "state")
+                   if isinstance(park.get(key), str) and park[key].strip()}
+        updated.append({"id": park_id, "name": name.strip()[:160], **details})
+        saved_ids.add(park_id)
+    return updated
+
+
+def change_favorite_alerts(alerts, data):
+    enabled = data.get("enabled")
+    weeks = data.get("weeks", alerts["weeks"])
+    if not isinstance(enabled, bool):
+        raise ValueError("Choose whether to enable favorite weekend alerts.")
+    if type(weeks) is not int or not 1 <= weeks <= 24:
+        raise ValueError("Choose between 1 and 24 weeks for favorite weekend alerts.")
+    updated = {**alerts, "enabled": enabled, "weeks": weeks}
+    if enabled != alerts["enabled"] or weeks != alerts["weeks"]:
+        updated.pop("last_availability_state", None)
+    return updated
 
 
 def check_searches(searches, name, fetch_available):
@@ -422,6 +445,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "campgrounds": ("GET",),
         "availability": ("GET",),
         "favorites": ("POST",),
+        "favorite_alerts": ("POST",),
         "searches": ("GET", "POST"),
         "toggle": ("POST",),
         "toggle_mixed_sites": ("POST",),
@@ -462,10 +486,10 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         except (ValueError, TypeError, OverflowError) as error:
             return json_response(400, {"error": str(error)})
         try:
-            result = fetch_available(
-                park_id, start.isoformat(), end.isoformat(),
-                weekends_only=query.get("weekends_only") == "true",
-            )
+            options = {"weekends_only": query.get("weekends_only") == "true"}
+            if query.get("include_all_sites") == "true":
+                options["include_all_sites"] = True
+            result = fetch_available(park_id, start.isoformat(), end.isoformat(), **options)
             return json_response(200, result)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             return json_response(502, {"error": AVAILABILITY_ERROR})
@@ -473,7 +497,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if method == "POST":
         try:
             data = {} if action == "check" and event.get("body") in (None, "", "null") else parse_body(event)
-            if action not in ("check", "favorites") or (action == "check" and "name" in data):
+            if action not in ("check", "favorites", "favorite_alerts") or (action == "check" and "name" in data):
                 name = search_name(data)
             else:
                 name = None
@@ -498,11 +522,21 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
     searches = config.get("searches", [])
+    alerts = {"enabled": False, "weeks": 12, **config.get("favorite_weekend_alerts", {})}
     if method == "GET":
         return json_response(200, {
             "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
-            "favorites": config.get("favorites", []),
+            "favorites": config.get("favorites", []), "favorite_weekend_alerts": alerts,
         })
+
+    if action == "favorite_alerts":
+        try:
+            alerts = change_favorite_alerts(alerts, data)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+        if not save_config_fn(bucket_name, user_id, {**config, "favorite_weekend_alerts": alerts}):
+            return json_response(500, {"error": "Couldn't save your favorite weekend alerts."})
+        return json_response(200, {"favorite_weekend_alerts": alerts})
 
     if action == "favorites":
         try:

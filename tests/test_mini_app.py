@@ -99,6 +99,12 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert "My Searches" in html["body"]
     assert 'id="allow-mixed-sites" type="checkbox"' in html["body"]
     assert "Allow splitting across sites" in html["body"]
+    assert 'data-radar-view="combined"' in html["body"]
+    assert 'data-radar-view="campgrounds"' in html["body"]
+    assert 'data-weeks="24"' in html["body"]
+    assert 'id="favorite-submit"' in html["body"]
+    assert 'id="favorite-done"' in html["body"]
+    assert "Fri–Sat alerts for favorites" in html["body"]
     preflight = request("OPTIONS", v2=True, path="/prod/api/searches", auth=False)
     assert preflight["statusCode"] == 204
     assert preflight["body"] == ""
@@ -153,7 +159,10 @@ def test_search_lifecycle(app, valid_search):
     request, load, save, check, storage = app
     first = request(action="searches")
     assert first["statusCode"] == 200
-    assert json.loads(first["body"]) == {"searches": [], "archived_searches": [], "favorites": [], "user": USER}
+    assert json.loads(first["body"]) == {
+        "searches": [], "archived_searches": [], "favorites": [], "user": USER,
+        "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
+    }
     load.assert_called_once_with("bucket", USER["id"])
 
     added = request("POST", "searches", valid_search)
@@ -191,6 +200,7 @@ def test_searches_includes_archived_searches(app):
     storage["archived_searches"] = [archived]
     assert json.loads(request(action="searches")["body"]) == {
         "searches": [], "archived_searches": [archived], "favorites": [], "user": USER,
+        "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
     }
 
 
@@ -226,7 +236,7 @@ def test_campground_availability_across_months(app, monkeypatch):
     assert result["sites"][0]["booking_url"] == "https://www.recreation.gov/camping/campsites/12"
     weekend = request(action="availability", query={**query, "weekends_only": "true"})
     assert json.loads(weekend["body"])["sites"] == []
-    assert request(action="availability", query={**query, "end_date": "2027-05-01"})["statusCode"] == 400
+    assert request(action="availability", query={**query, "end_date": "2027-05-01"})["statusCode"] == 200
     request.fetch_available.side_effect = OSError
     assert request(action="availability", query=query)["statusCode"] == 502
 
@@ -242,6 +252,69 @@ def test_favorites_add_remove_and_list(app):
     assert json.loads(request(action="searches")["body"])["favorites"] == [park]
     removed = request("POST", "favorites", {"action": "remove", "park_id": park["id"]})
     assert json.loads(removed["body"]) == {"favorites": []}
+
+
+def test_seven_calendar_months_and_full_site_details(app):
+    request, *_ = app
+    fetch_month = Mock(return_value={
+        str(site): {"availabilities": {"2027-08-01T00:00:00Z": "Available"}}
+        for site in range(1, 42)
+    })
+    request.fetch_available.side_effect = lambda *args, **kwargs: mini_app.fetch_campground_availability(
+        *args, **kwargs, fetch_month=fetch_month,
+    )
+    query = {"park_id": "232447", "start_date": "2027-02-20", "end_date": "2027-09-01"}
+    result = json.loads(request(action="availability", query=query)["body"])
+    assert result["total_open_sites"] == 41
+    assert len(result["sites"]) == 40
+    assert result["days"][-31] == {"date": "2027-08-01", "open_count": 41}
+    assert fetch_month.call_count == 7
+    result = json.loads(request(action="availability", query={**query, "include_all_sites": "true"})["body"])
+    assert len(result["sites"]) == 41
+    rejected = request(action="availability", query={**query, "end_date": "2027-09-02"})
+    assert rejected["statusCode"] == 400
+    assert "seven calendar months" in json.loads(rejected["body"])["error"]
+
+
+def test_favorites_add_many_is_atomic_and_skips_duplicate_ids(app):
+    request, _, save, _, storage = app
+    park = {"id": "232447", "name": "Upper Pines"}
+    storage["favorites"] = [park]
+    second = {"id": "232471", "name": "Jumbo Rocks"}
+    third = {"id": "232472", "name": "Indian Cove"}
+    assert request("POST", "favorites", {"action": "add_many", "parks": [second, {}]})["statusCode"] == 400
+    assert request("POST", "favorites", {"action": "add_many", "parks": second})["statusCode"] == 400
+    too_many = [{"id": str(i), "name": "Campground"} for i in range(100, 112)]
+    assert request("POST", "favorites", {"action": "add_many", "parks": too_many})["statusCode"] == 400
+    save.assert_not_called()
+    assert storage["favorites"] == [park]
+    added = request("POST", "favorites", {"action": "add_many", "parks": [park, second, second, third]})
+    assert json.loads(added["body"]) == {"favorites": [park, second, third]}
+    save.assert_called_once()
+    empty = request("POST", "favorites", {"action": "add_many", "parks": []})
+    assert json.loads(empty["body"]) == {"favorites": [park, second, third]}
+
+
+def test_favorite_alert_settings_lifecycle(app):
+    request, _, save, _, storage = app
+    assert request("GET", "favorite_alerts")["statusCode"] == 405
+    assert request("POST", "favorite_alerts", {"enabled": True}, auth=False)["statusCode"] == 401
+    for invalid in ({}, {"enabled": 1}, *(
+        {"enabled": True, "weeks": weeks} for weeks in (0, 25, True, "12", 2.5)
+    )):
+        assert request("POST", "favorite_alerts", invalid)["statusCode"] == 400
+    save.assert_not_called()
+    enabled = request("POST", "favorite_alerts", {"enabled": True, "weeks": 24})
+    assert json.loads(enabled["body"]) == {"favorite_weekend_alerts": {"enabled": True, "weeks": 24}}
+    assert json.loads(request(action="searches")["body"])["favorite_weekend_alerts"] == storage["favorite_weekend_alerts"]
+    storage["favorite_weekend_alerts"]["last_availability_state"] = {"has_sites": True}
+    request("POST", "favorite_alerts", {"enabled": True})
+    assert storage["favorite_weekend_alerts"]["last_availability_state"] == {"has_sites": True}
+    disabled = request("POST", "favorite_alerts", {"enabled": False})
+    assert json.loads(disabled["body"]) == {"favorite_weekend_alerts": {"enabled": False, "weeks": 24}}
+    save.side_effect = None
+    save.return_value = False
+    assert request("POST", "favorite_alerts", {"enabled": True})["statusCode"] == 500
 
 
 def test_check_returns_live_results_and_handles_upstream_errors(app, valid_search):
