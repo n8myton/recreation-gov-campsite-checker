@@ -8,7 +8,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
@@ -196,7 +196,10 @@ def _retry_after_seconds(value):
     except (TypeError, ValueError):
         pass
     try:
-        return parsedate_to_datetime(value).timestamp() - time.time()
+        dt = parsedate_to_datetime(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp() - time.time()
     except (TypeError, ValueError):
         return 0
 
