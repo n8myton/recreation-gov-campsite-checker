@@ -138,7 +138,7 @@ If you get responses, congratulations! Your bot is working. 🎉
 
 ## Permit release reminders
 
-In the Search Manager, open Explore → Permits → Permit reminders to opt in,
+In the Search Manager, open Browse → Permits → Booking reminders to opt in,
 change weekend drops, or add and remove target entry dates. You can also use
 `/reminders on` and `/reminders off` in a private chat. Release reminders
 and favorite permit weekend availability alerts are independent settings.

@@ -112,12 +112,17 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert 'id="camp-browse-results"' in html["body"]
     assert 'id="favorite-add"' not in html["body"]
     assert 'id="permit-next-month"' not in html["body"]
-    assert "Fri–Sat alerts" in html["body"]
-    assert "Fri–Sat Telegram alerts" in html["body"]
-    assert "Filter calendar:<br>Fri–Sat" in html["body"]
+    assert html["body"].count("Fri–Sat Telegram alerts") == 2
+    assert html["body"].count("Filter calendar:<br>Fri–Sat") == 2
+    for prefix in ("camp", "permit"):
+        for name in ("browse-query", "browse-results", "browse-chips", "favorites-expand", "alert-explainer"):
+            assert f'id="{prefix}-{name}"' in html["body"]
+    browse = html["body"].index('id="explore-permit"')
+    settings = html["body"].index('id="settings-panel"')
+    assert browse < html["body"].index('id="permit-reminders-enabled"') < settings
     for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
                    'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
-                   'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
+                   'id="permit-view"', 'id="edit-dialog"', 'id="add-all-favorites"'):
         assert marker in html["body"]
     preflight = request("OPTIONS", v2=True, path="/prod/api/searches", auth=False)
     assert preflight["statusCode"] == 204
@@ -379,6 +384,73 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
         await refreshRadar();
         assert.equal(calls.length, 4);
         assert.deepEqual(radarData.jobs, []);
+      }
+      check().catch((error) => { console.error(error); process.exitCode = 1; });
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_permit_overview_shares_requests_and_filters_cached_quotas(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the permit overview.")
+    request, *_ = app
+    html = request()["body"]
+    source = html[html.index("  function shownPermits("):html.index("  function permitLink(")]
+    helpers = html[html.index("  function radarRange("):html.index("  function filterRadarResult(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const day = 86400000, today = () => '2027-01-01';
+      const iso = (time) => new Date(time).toISOString().slice(0, 10);
+      const favoritePermits = [{permit_id: '1', division_id: '10'}, {permit_id: '1', division_id: '11'},
+        {permit_id: '2', division_id: '20'}];
+      const permitAvailability = new Map(), permitDivisionsLoaded = new Set(), trailheadNames = new Map(), calls = [];
+      let exploreKind = 'campground', browsePermit, permitWeeks = 4, permitRadarVersion = 0, permitRequest;
+      let closePermitDetails, renders = 0, offline = false;
+      const get = () => ({replaceChildren() {}}), skeleton = () => ({});
+      const renderPermitRadar = () => renders++;
+      async function api(action, _data, query) {
+        calls.push({action, ...query});
+        if (offline) throw new Error('offline');
+        return action === 'permit_divisions' ? {divisions: [{id: '30', name: 'Pass'}]} : {days: []};
+      }
+    """ + helpers + source + """
+      async function check() {
+        await refreshPermitRadar();
+        assert.equal(calls.length, 0);
+        exploreKind = 'permit';
+        await refreshPermitRadar();
+        assert.deepEqual(calls.map(({permit_id}) => permit_id), ['1', '2']);
+        assert.equal(calls[0].end_date, '2027-01-28');
+        browsePermit = favoritePermits[0];
+        permitWeeks = 2;
+        await refreshPermitRadar(true);
+        assert.equal(calls.length, 2);
+        permitWeeks = 8;
+        offline = true;
+        await refreshPermitRadar();
+        assert.equal(calls.length, 3);
+        assert.equal(permitAvailability.get('1').error, 'offline');
+        await refreshPermitRadar();
+        assert.equal(calls.length, 3);
+        offline = false;
+        await refreshPermitRadar(true);
+        assert.equal(calls.length, 4);
+        browsePermit = {permit_id: '3'};
+        await refreshPermitRadar();
+        await refreshPermitRadar();
+        assert.deepEqual(calls.slice(4).map(({action}) => action), ['permit_availability', 'permit_divisions']);
+        assert.equal(trailheadNames.get('3:30'), 'Pass');
+
+        const days = ['2027-01-01', '2027-01-03', '2027-01-20'].map((date) => ({date, divisions: [
+          {division_id: '10', remaining: 1}, {division_id: '11', remaining: 4}]}));
+        const dates = (permit, weekends, size) =>
+          [...permitOpenings(permit, days, radarRange(today(), 2, weekends), size).keys()];
+        assert.deepEqual(dates(favoritePermits[1], false, 2), ['2027-01-01', '2027-01-03']);
+        assert.deepEqual(dates(favoritePermits[1], true, 2), ['2027-01-01']);
+        assert.deepEqual(dates(favoritePermits[0], false, 2), []);
+        assert.equal(permitOpenings({permit_id: '1'}, days, radarRange(today(), 2, false), 1).get('2027-01-01').length, 2);
       }
       check().catch((error) => { console.error(error); process.exitCode = 1; });
     """
