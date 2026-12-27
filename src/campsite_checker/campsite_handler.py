@@ -944,19 +944,22 @@ def send_planned_permit_reminders(bucket, config):
     for kind, title, message in reminders:
         key = f"users/permit-reminders/{user_id}/{today}/{kind}"
         try:
-            s3.head_object(Bucket=bucket, Key=key)
-            continue
-        except ClientError as error:
-            if error.response["Error"]["Code"] not in ("NotFound", "NoSuchKey", "404"):
-                LOG.warning("Could not check permit reminder marker: %s", type(error).__name__)
-                continue
-        if not (send_telegram_notification(token, user_id, message) or {}).get("ok"):
-            continue
-        try:
             s3.put_object(Bucket=bucket, Key=key, Body=b"", IfNoneMatch="*")
         except ClientError as error:
             if error.response["Error"]["Code"] not in ("PreconditionFailed", "412"):
-                LOG.warning("Could not save permit reminder delivery: %s", type(error).__name__)
+                LOG.warning("Could not claim permit reminder: %s", type(error).__name__)
+            continue
+        delivered = False
+        try:
+            delivered = bool((send_telegram_notification(token, user_id, message) or {}).get("ok"))
+        except Exception as error:
+            LOG.warning("Could not send permit reminder: %s", type(error).__name__)
+        if not delivered:
+            try:
+                s3.delete_object(Bucket=bucket, Key=key)
+            except Exception as error:
+                LOG.warning("Could not release permit reminder claim: %s", type(error).__name__)
+            continue
         record_delivered_notification(user_id, "reminder", title, message)
         sent += 1
     return sent
