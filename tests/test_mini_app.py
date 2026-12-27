@@ -228,6 +228,45 @@ def test_search_overflow_menu_opens_above_the_bottom_navigation_when_needed(app)
     assert completed.returncode == 0, completed.stderr
 
 
+def test_calendar_edits_only_the_end_of_an_ongoing_search(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise date selection.")
+    request, *_ = app
+    html = request()["body"]
+    selection = html[html.index("  function hasPastStart("):html.index("  function renderCalendar(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const today = () => '2027-01-10';
+      const start = {value: ''}, end = {value: ''}, presets = [];
+      const dateSummary = () => {};
+      const get = () => ({querySelector: () => null});
+      let editing, kind, pickingEnd = false;
+    """ + selection + """
+      for (kind of ['campground', 'permit']) {
+        editing = {start_date: '2027-01-05'};
+        start.value = editing.start_date;
+        end.value = '2027-01-12';
+        chooseCalendarDate('2027-01-09');
+        assert.equal(end.value, '2027-01-12');
+        chooseCalendarDate('2027-01-15');
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, '2027-01-15');
+        chooseCalendarDate(today());
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, today());
+        start.value = end.value = '';
+        chooseCalendarDate('2027-01-11');
+        assert.equal(start.value, '2027-01-11');
+        assert.equal(end.value, '');
+        chooseCalendarDate('2027-01-13');
+        assert.equal(end.value, '2027-01-13');
+      }
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_mobile_theme_colors_preserve_readable_contrast(app):
     node = shutil.which("node")
     if not node:

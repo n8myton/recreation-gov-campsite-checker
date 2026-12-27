@@ -520,6 +520,7 @@
         </div>
         <input id="start-date" type="hidden"><input id="end-date" type="hidden">
         <p id="date-summary" class="chip date-pill" role="status">Choose dates</p>
+        <button id="replace-ongoing-dates" class="ghost" type="button" hidden>Choose a new date range</button>
       </div>
       <details id="campground-options" class="panel">
         <summary>Campground options</summary>
@@ -1926,8 +1927,15 @@
     return Math.max(month, stamp - new Date(stamp).getUTCDay() * day);
   }
 
+  function hasPastStart(current) {
+    return Boolean(editing && start.value && start.value < current);
+  }
+
   function chooseCalendarDate(value) {
-    const canEnd = pickingEnd && start.value && (kind === 'permit' ? value >= start.value : value > start.value);
+    const current = today();
+    if (value < current) return;
+    const canEnd = hasPastStart(current) ||
+      (pickingEnd && start.value && (kind === 'permit' ? value >= start.value : value > start.value));
     if (canEnd) {
       end.value = value;
       pickingEnd = false;
@@ -1943,13 +1951,17 @@
 
   function renderCalendar() {
     const current = today();
+    const pastStart = hasPastStart(current);
     const firstMonth = monthAt(Date.parse(current));
     calendarMonth = Math.max(firstMonth, calendarMonth ?? monthAt(Date.parse(start.value || current)));
     get('calendar-month').textContent = monthFormat.format(calendarMonth);
     get('prev-month').disabled = calendarMonth <= firstMonth;
-    get('calendar-hint').textContent = pickingEnd
-      ? (kind === 'permit' ? 'Choose the last permit date.' : 'Choose your check-out date.')
-      : (kind === 'permit' ? 'Choose the first permit date.' : 'Choose your check-in date.');
+    get('calendar-hint').textContent = pastStart
+      ? 'Choose a new end date. Your original start date stays the same.'
+      : pickingEnd
+        ? (kind === 'permit' ? 'Choose the last permit date.' : 'Choose your check-out date.')
+        : (kind === 'permit' ? 'Choose the first permit date.' : 'Choose your check-in date.');
+    get('replace-ongoing-dates').hidden = !pastStart;
     const grid = get('calendar-days');
     weekdays(grid);
     for (let stamp = firstCalendarDay(calendarMonth, current); stamp < monthAt(calendarMonth, 1); stamp += day) {
@@ -2178,6 +2190,12 @@
     control.addEventListener('click', () => setKind(control.dataset.kind));
   }
   for (const control of presets) control.addEventListener('click', () => setPreset(control.dataset.preset));
+  get('replace-ongoing-dates').addEventListener('click', () => {
+    start.value = end.value = '';
+    pickingEnd = false;
+    dateSummary();
+    get('calendar-days').querySelector('[data-date]:not(:disabled)')?.focus();
+  });
   for (const input of [start, end]) input.addEventListener('input', () => {
     for (const control of presets) control.setAttribute('aria-pressed', false);
     if (input.value) calendarMonth = monthAt(Date.parse(input.value));
