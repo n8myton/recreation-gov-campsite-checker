@@ -17,23 +17,30 @@ NC='\033[0m' # No Color
 echo -e "${BLUE}🏕️  CampBot Package Builder${NC}\n"
 
 # Function to package Telegram Bot
-package_telegram() {
+package_telegram() (
     echo -e "${YELLOW}📦 Packaging Telegram Bot...${NC}"
-    
-    cd "$PROJECT_ROOT/src/telegram_bot"
-    
+
+    local telegram_dir="$PROJECT_ROOT/src/telegram_bot"
+    local campbot_dir="$PROJECT_ROOT/src/campsite_checker"
+    local build_dir
+    build_dir=$(mktemp -d)
+    trap 'rm -rf "$build_dir"' EXIT
+    python3 -m pip install -q -r "$telegram_dir/telegram_requirements.txt" -t "$build_dir"
+    cp "$telegram_dir"/{telegram_handler.py,mini_app.py,mini_app.html,sierra_permits.py} "$build_dir/"
+    cp "$campbot_dir/recgov.py" "$build_dir/"
+    cp -r "$campbot_dir"/{clients,enums,utils} "$build_dir/"
+
     # Remove old package
     rm -f "$DEPLOYMENT_DIR/telegram_bot.zip"
-    
-    # boto3 is included in the Lambda runtime.
-    zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py mini_app.py mini_app.html sierra_permits.py
-    zip -j "$DEPLOYMENT_DIR/telegram_bot.zip" ../campsite_checker/recgov.py
+
+    cd "$build_dir"
+    zip -q -r "$DEPLOYMENT_DIR/telegram_bot.zip" . -x "*.pyc" "*__pycache__*" "*.dist-info/*"
     
     # Check size
     SIZE=$(du -h "$DEPLOYMENT_DIR/telegram_bot.zip" | cut -f1)
     echo -e "${GREEN}✅ Telegram bot packaged: ${SIZE}${NC}"
     echo ""
-}
+)
 
 # Function to package Campsite Checker
 package_campbot() {

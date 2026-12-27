@@ -1,5 +1,8 @@
 # Telegram Bot Lambda Requirements
-# Minimal dependencies - boto3 is included in Lambda runtime
+# boto3 is included in Lambda runtime
+
+requests>=2.31.0
+user-agent>=0.1.10
 
 # Only needed for local development/testing
 python-dotenv>=1.0.0

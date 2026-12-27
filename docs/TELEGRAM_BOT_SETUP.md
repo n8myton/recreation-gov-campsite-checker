@@ -139,9 +139,9 @@ If you get responses, congratulations! Your bot is working. 🎉
 ## Permit release reminders
 
 In a private chat, use `/reminders on` to opt in, `/reminders off` to opt out, or
-`/reminders` to see your status and favorite permit IDs. Use
-`/reminders favorite <permit ID or URL>` and `/reminders unfavorite <permit ID or URL>`
-to manage favorites. These are separate from campground favorites.
+`/reminders` to see your status. The bot uses the favorite permits saved in
+the Search Manager. Release reminders and favorite permit weekend
+availability alerts are independent settings.
 
 At 6:55 a.m. Pacific, the bot sends one message per matching permit with the
 entry dates and a Recreation.gov registration link for the 7:00 a.m. release.

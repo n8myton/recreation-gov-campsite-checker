@@ -57,7 +57,7 @@ def matching_releases(config, day):
                 if matched:
                     releases.setdefault(permit_id, {}).setdefault(window, set()).update(matched)
 
-    add(config.get("favorite_permits", []), lambda entry: True)
+    add((favorite["permit_id"] for favorite in config.get("favorite_permits", [])), lambda entry: True)
     for search in config.get("searches", []):
         if search.get("search_type") != "permit" or not search.get("enabled", True):
             continue

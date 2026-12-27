@@ -70,7 +70,9 @@ def test_reminder_failure_does_not_break_scheduled_monitoring(monkeypatch, caplo
 def test_matches_inclusive_dates_enabled_permits_and_favorites_only():
     watch = {"search_type": "permit", "permits": ["233262"], "start_date": "2026-07-15", "end_date": "2027-01-01"}
     config = {
-        "favorite_permits": ["445857", "invalid"],
+        "favorite_permits": [
+            {"id": "445857:44585703", "permit_id": "445857", "division_id": "44585703", "name": "Woods Creek"},
+        ],
         "favorites": [{"id": "234567"}],
         "searches": [
             watch,
@@ -121,7 +123,9 @@ def test_permit_specific_windows(permit_id, morning, entry_date, window):
 
 
 def test_six_month_horizon_can_stall_or_advance_multiple_dates():
-    config = {"favorite_permits": ["233262"]}
+    config = {"favorite_permits": [
+        {"id": "233262", "permit_id": "233262", "division_id": None, "name": "Inyo wilderness"},
+    ]}
     assert permit_reminders.matching_releases(config, date(2026, 8, 29)) == {
         "233262": {"2-week walk-up": {date(2026, 9, 12)}},
     }
@@ -142,7 +146,10 @@ def test_legacy_unpadded_telegram_dates_match_permit_releases():
 
 def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     config = {
-        "favorite_permits": ["233262"],
+        "favorite_permits": [
+            {"id": "233262:495", "permit_id": "233262", "division_id": "495", "name": "Big Pine Creek"},
+            {"id": "233262:512", "permit_id": "233262", "division_id": "512", "name": "North Fork"},
+        ],
         "searches": [{"search_type": "permit", "permits": [233262], "start_date": "2026-11-01",
                       "end_date": "2026-11-01"}],
         "permit_release_reminders": True,
@@ -205,12 +212,13 @@ def test_plain_reminder_delivery_does_not_retry_on_ambiguous_failure(monkeypatch
     request.assert_called_once()
 
 
-def test_reminders_command_saves_opt_in_and_favorites_in_private_chat(monkeypatch):
+def test_reminders_command_saves_opt_in_without_editing_favorites(monkeypatch):
     monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "7")
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "secret")
-    config = {"searches": []}
+    favorites = [{"id": "233262:495", "permit_id": "233262", "division_id": "495", "name": "Big Pine Creek"}]
+    config = {"searches": [], "favorite_permits": favorites}
     monkeypatch.setattr(telegram_handler, "load_user_config", Mock(return_value=config))
     save = Mock(return_value=True)
     monkeypatch.setattr(telegram_handler, "save_user_config", save)
@@ -228,12 +236,9 @@ def test_reminders_command_saves_opt_in_and_favorites_in_private_chat(monkeypatc
     command("/reminders on", chat_id=-10)
     save.assert_not_called()
     command("/reminders@campbot on")
-    command("/reminders favorite https://www.recreation.gov/permits/233262/registration")
-    command("/reminders favorite 233262")
     assert config["permit_release_reminders"] is True
-    assert config["favorite_permits"] == ["233262"]
+    assert config["favorite_permits"] == favorites
     assert "*on*" in notify.call_args.args[1]
-    command("/reminders unfavorite 233262")
     command("/reminders off")
-    assert config == {"searches": [], "permit_release_reminders": False, "favorite_permits": []}
+    assert config == {"searches": [], "permit_release_reminders": False, "favorite_permits": favorites}
     save.assert_called_with("test-bucket", 7, config)

@@ -528,41 +528,23 @@ def handle_reminders_command(chat_id, message_text, bot_token, bucket_name, user
         return send_telegram_notification(chat_id, "Manage permit reminders in a private chat with this bot.", bot_token)
     _, *args = message_text.split()
     action = args[0].lower() if args else "status"
-    permit_id = parse_permit_input(args[1]) if len(args) == 2 else None
-    editing_favorite = action in ("favorite", "unfavorite")
     usage = (
         "`/reminders on` or `/reminders off` for 6:55 a.m. Pacific permit release reminders.\n"
-        "`/reminders favorite <permit ID or URL>` or `/reminders unfavorite <permit ID or URL>`\n"
-        "Favorites get reminders for each supported release window without a date filter."
+        "Manage favorite permits in the Search Manager."
     )
-    if (editing_favorite and not permit_id) or (
-        not editing_favorite and (len(args) > 1 or action not in ("status", "on", "off"))
-    ):
+    if len(args) > 1 or action not in ("status", "on", "off"):
         return send_telegram_notification(chat_id, usage, bot_token)
 
     config = load_user_config(bucket_name, user_id)
     if not config:
         return send_telegram_notification(chat_id, "❌ Error loading your configuration", bot_token)
-    favorites = list(config.get("favorite_permits", []))
-    if action == "favorite" and permit_id not in favorites:
-        if len(favorites) >= 12:
-            return send_telegram_notification(chat_id, "You can save up to 12 favorite permits.", bot_token)
-        favorites.append(permit_id)
-    elif action == "unfavorite" and permit_id in favorites:
-        favorites.remove(permit_id)
-
-    if editing_favorite:
-        config["favorite_permits"] = favorites
-    elif action in ("on", "off"):
+    if action in ("on", "off"):
         config["permit_release_reminders"] = action == "on"
-    if action != "status" and not save_user_config(bucket_name, user_id, config):
-        return send_telegram_notification(chat_id, "❌ Error saving changes", bot_token)
+        if not save_user_config(bucket_name, user_id, config):
+            return send_telegram_notification(chat_id, "❌ Error saving changes", bot_token)
 
     status = "on" if config.get("permit_release_reminders") else "off"
-    saved = ", ".join(favorites) if favorites else "None"
-    return send_telegram_notification(
-        chat_id, f"Permit release reminders are *{status}*.\nFavorite permit IDs: {saved}\n\n{usage}", bot_token
-    )
+    return send_telegram_notification(chat_id, f"Permit release reminders are *{status}*.\n\n{usage}", bot_token)
 
 
 def handle_delete_command(chat_id, message_text, bot_token, bucket_name, user_id):
