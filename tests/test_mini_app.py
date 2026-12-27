@@ -604,6 +604,43 @@ def test_search_lifecycle(app, valid_search):
     assert storage["searches"] == []
 
 
+def test_weekend_drops_switch_is_editable_with_release_reminders_off(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the weekend drops switch.")
+    request, *_ = app
+    html = request()["body"]
+    controls = html[html.index("  function syncPermitReminderControls("):
+                    html.index("  function renderPermitReminders(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const inputs = new Map();
+      const get = (id) => {
+        if (!inputs.has(id)) inputs.set(id, {querySelectorAll: () => []});
+        return inputs.get(id);
+      };
+      let busy = false, permitRemindersLoading = false, permitReminders;
+    """ + controls + """
+      const weekend = get('permit-reminders-weekends');
+      syncPermitReminderControls();
+      assert.equal(weekend.disabled, true);
+      permitReminders = {enabled: false, weekend_drops: true};
+      syncPermitReminderControls();
+      assert.equal(weekend.disabled, false);
+      busy = true;
+      syncPermitReminderControls();
+      assert.equal(weekend.disabled, true);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+    payload = {"action": "settings", "weekend_drops": False}
+    assert request("POST", "permit_reminders", payload)["statusCode"] == 200
+    saved = json.loads(request(action="permit_reminders")["body"])
+    assert saved["enabled"] is False
+    assert saved["weekend_drops"] is False
+
+
 def test_permit_reminder_settings_and_target_lifecycle(app):
     request, _, save, _, storage = app
     storage["favorite_permits"] = [
