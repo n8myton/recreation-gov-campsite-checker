@@ -94,7 +94,10 @@ def get_all_user_configs(bucket_name):
             if obj['Key'].endswith('.json'):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
-                if config and (config.get("searches") or build_favorite_weekend_search(config)):
+                if config and (
+                    config.get("searches") or build_favorite_weekend_search(config)
+                    or build_favorite_permit_weekend_searches(config)
+                ):
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
                     user_configs.append(config)
@@ -233,6 +236,8 @@ def should_notify_availability_change(result, last_state):
         current_state['favorite_weekends'] = sorted(set(result['favorite_weekends']).union(
             weekend for weekend in previous_weekends if weekend.partition(':')[0] in failed_parks
         ))
+    if 'favorite_permit_dates' in result:
+        current_state['favorite_permit_dates'] = result['favorite_permit_dates']
     
     # If no previous state, notify if we have availability
     if not last_state:
@@ -246,6 +251,10 @@ def should_notify_availability_change(result, last_state):
     if 'favorite_weekends' in current_state:
         if set(current_state['favorite_weekends']) - set(last_state.get('favorite_weekends', [])):
             return True, "new_favorite_weekend", current_state
+        return False, "availability_unchanged", current_state
+    if 'favorite_permit_dates' in current_state:
+        if set(current_state['favorite_permit_dates']) - set(last_state.get('favorite_permit_dates', [])):
+            return True, "new_favorite_permit_date", current_state
         return False, "availability_unchanged", current_state
     
     # Case 1: New availability (none → some)
@@ -308,6 +317,11 @@ def archive_expired_searches(user_config, reference_date=None):
     user_config.setdefault('archived_searches', []).extend(expired_searches)
     return expired_searches
 
+def search_availability_settings(search_config):
+    return {key: value for key, value in search_config.items()
+            if key not in ("enabled", "priority", "last_availability_state")}
+
+
 def build_favorite_weekend_search(user_config, reference_date=None):
     alerts = user_config.get("favorite_weekend_alerts", {})
     favorites = user_config.get("favorites", [])
@@ -328,6 +342,34 @@ def build_favorite_weekend_search(user_config, reference_date=None):
     }
 
 
+def build_favorite_permit_weekend_searches(user_config, reference_date=None):
+    alerts = user_config.get("favorite_permit_weekend_alerts", {})
+    if not alerts.get("enabled"):
+        return []
+    favorites_by_permit = {}
+    for favorite in user_config.get("favorite_permits", []):
+        favorites_by_permit.setdefault(favorite["permit_id"], []).append(favorite)
+    today = reference_date if reference_date is not None else recgov.today()
+    end = today + timedelta(weeks=alerts.get("weeks", 12))
+    states = alerts.get("last_availability_states", {})
+    searches = []
+    for permit_id, favorites in favorites_by_permit.items():
+        divisions = [favorite.get("division_id") for favorite in favorites]
+        label = favorites[0].get("permit_name") or favorites[0].get("name") or permit_id
+        searches.append({
+            "name": f"{label} · Favorite permits (Fri–Sat)",
+            "search_type": "permit",
+            "permits": [permit_id],
+            "division_ids": list(dict.fromkeys(divisions)) if all(divisions) else [],
+            "start_date": today.isoformat(),
+            "end_date": end.isoformat(),
+            "weekends_only": True,
+            "group_size": alerts.get("group_size", 2),
+            "last_availability_state": states.get(permit_id),
+        })
+    return searches
+
+
 def process_search(search_config, *, favorite_weekends=False):
     """Process a single search configuration"""
     if not search_config.get('enabled', True):
@@ -335,6 +377,8 @@ def process_search(search_config, *, favorite_weekends=False):
     
     try:
         if search_config.get('search_type') == 'permit':
+            if favorite_weekends:
+                return process_permit_search(search_config, favorite_weekends=True)
             return process_permit_search(search_config)
 
         parks = search_config['parks']
@@ -409,7 +453,7 @@ def process_search(search_config, *, favorite_weekends=False):
             result['transient'] = True
         return result
 
-def process_permit_search(search_config):
+def process_permit_search(search_config, *, favorite_weekends=False):
     if not PERMITS_AVAILABLE:
         raise RuntimeError("Permits module not available")
 
@@ -435,6 +479,8 @@ def process_permit_search(search_config):
         for permit_id in permits
     }
     output, has_availabilities = generate_permit_human_output(info_by_permit_id, start_date, end_date)
+    favorite_dates = sorted(f"{division_id}:{day}" for info in info_by_permit_id.values()
+                            for division_id, dates in info[2].items() for day in dates) if favorite_weekends else []
     return {
         'search_type': 'permit',
         'permits': permits,
@@ -444,6 +490,7 @@ def process_permit_search(search_config):
         'search_name': search_name,
         'date_range': f"{search_config['start_date']} to {search_config['end_date']}",
         'priority': search_config.get('priority', 'normal'),
+        **({'favorite_permit_dates': favorite_dates} if favorite_weekends else {}),
     }
 
 def notify_user(result, user_config, search_config):
@@ -467,7 +514,7 @@ def notify_user(result, user_config, search_config):
     if not last_state or any(
         new_state.get(key, default) != last_state.get(key, default)
         for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False),
-                             ('favorite_weekends', []))
+                             ('favorite_weekends', []), ('favorite_permit_dates', []))
     ):
         search_config['last_availability_state'] = new_state
         LOG.debug("Updated availability state for '%s': %s", search_name, reason)
@@ -498,6 +545,8 @@ def notify_user(result, user_config, search_config):
             message = f"🎉 NEW: Availability just appeared!\n\n{message}"
         elif reason == "new_favorite_weekend":
             message = f"🎉 NEW: A Friday + Saturday stay just opened!\n\n{message}"
+        elif reason == "new_favorite_permit_date":
+            message = f"🎉 NEW: A Friday or Saturday permit just opened!\n\n{message}"
         elif reason == "significant_increase":
             site_count = new_state.get('site_count', 0)
             if is_permit:
@@ -937,11 +986,12 @@ def campsite_checker_handler(event, context):
                     results.append(result)
                     
                     # Send notifications to this user
+                    original_settings = search_availability_settings(search_config)
                     last_state = search_config.get('last_availability_state')
                     notifications_sent += notify_user(result, user_config, search_config)
                     new_state = search_config.get('last_availability_state')
                     if last_state != new_state:
-                        updated_states[search_config.get('name')] = new_state
+                        updated_states[search_config.get('name')] = (original_settings, new_state)
 
             weekend_search = build_favorite_weekend_search(user_config)
             weekend_state_changed = False
@@ -955,15 +1005,30 @@ def campsite_checker_handler(event, context):
                     notifications_sent += notify_user(result, user_config, weekend_search)
                     weekend_state_changed = last_state != weekend_search.get('last_availability_state')
 
-            if updated_states or has_expired_searches or weekend_state_changed:
+            permit_weekend_states = {}
+            for permit_search in build_favorite_permit_weekend_searches(user_config):
+                total_searches += 1
+                result = process_search(permit_search, favorite_weekends=True)
+                if result:
+                    result['user_id'] = user_id
+                    results.append(result)
+                    last_state = permit_search.get('last_availability_state')
+                    notifications_sent += notify_user(result, user_config, permit_search)
+                    new_state = permit_search.get('last_availability_state')
+                    if last_state != new_state:
+                        permit_weekend_states[permit_search['permits'][0]] = new_state
+
+            if updated_states or has_expired_searches or weekend_state_changed or permit_weekend_states:
                 latest_config = load_user_config(bucket_name, user_id)
                 if latest_config is None:
                     continue
                 archived = archive_expired_searches(latest_config) if has_expired_searches else []
+                searches_changed = False
                 for search in latest_config.get('searches', []):
                     name = search.get('name')
-                    if name in updated_states:
-                        search['last_availability_state'] = updated_states[name]
+                    if name in updated_states and search_availability_settings(search) == updated_states[name][0]:
+                        search['last_availability_state'] = updated_states[name][1]
+                        searches_changed = True
                 if weekend_state_changed and (
                     latest_config.get('favorite_weekend_alerts') == user_config.get('favorite_weekend_alerts')
                     and latest_config.get('favorites') == user_config.get('favorites')
@@ -973,7 +1038,15 @@ def campsite_checker_handler(event, context):
                     )
                 else:
                     weekend_state_changed = False
-                if not (updated_states or archived or weekend_state_changed) or not save_user_config(
+                permit_state_changed = bool(permit_weekend_states) and (
+                    latest_config.get('favorite_permit_weekend_alerts') == user_config.get('favorite_permit_weekend_alerts')
+                    and latest_config.get('favorite_permits') == user_config.get('favorite_permits')
+                )
+                if permit_state_changed:
+                    settings = latest_config['favorite_permit_weekend_alerts']
+                    settings['last_availability_states'] = {**settings.get('last_availability_states', {}),
+                                                           **permit_weekend_states}
+                if not (searches_changed or archived or weekend_state_changed or permit_state_changed) or not save_user_config(
                     bucket_name, user_id, latest_config
                 ):
                     continue

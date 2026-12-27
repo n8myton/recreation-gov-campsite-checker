@@ -14,8 +14,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "campsite_checker"))
 
-from mini_app import campground_id, fetch_campground_availability, handle_mini_app_request, new_search
-from sierra_permits import fetch_permit_divisions, search_permits
+from mini_app import (
+    PERMIT_ALERT_DEFAULTS, campground_id, change_favorite_permits, fetch_campground_availability,
+    fetch_permit_availability_calendar, handle_mini_app_request, new_search,
+)
+from sierra_permits import CATALOG, fetch_permit_divisions, search_permits
 
 
 DEMO_PARKS = [
@@ -73,6 +76,23 @@ def demo_permits(query, *, region=""):
     return search_permits(query, region=region, fetch_permit_content=demo_permit_divisions)
 
 
+def demo_permit_availability(*args, **kwargs):
+    def quotas(permit_id, start, end):
+        division_ids = [division_id for _, _, _, resource, division_id, _, _ in CATALOG if resource == permit_id]
+        if kwargs.get("division_id") and kwargs["division_id"] not in division_ids:
+            division_ids.append(kwargs["division_id"])
+        return {
+            division_id: {
+                day.date().isoformat(): (day.toordinal() + int(division_id)) % 7
+                for offset in range((end - start).days + 1)
+                if (day := start + timedelta(days=offset)).toordinal() % 13 not in (2, 5, 8)
+            }
+            for division_id in division_ids
+        }
+
+    return fetch_permit_availability_calendar(*args, **kwargs, fetch_permit_avail=quotas)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
@@ -85,6 +105,11 @@ def main():
         os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
         config["favorites"] = DEMO_PARKS[:3]
         config["favorite_weekend_alerts"] = {"enabled": False, "weeks": 12}
+        config["favorite_permits"] = change_favorite_permits([], {
+            "action": "add_many",
+            "permits": [demo_permits(row[1])[0] for row in (CATALOG[2], CATALOG[6])],
+        })
+        config["favorite_permit_weekend_alerts"] = PERMIT_ALERT_DEFAULTS.copy()
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),
@@ -141,7 +166,8 @@ def main():
                 "body": self.rfile.read(int(self.headers.get("Content-Length", 0))),
             }, token, "local", lambda *_: config, save_config, **(
                 {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds,
-                 "find_permits": demo_permits, "find_permit_divisions": demo_permit_divisions}
+                 "find_permits": demo_permits, "find_permit_divisions": demo_permit_divisions,
+                 "fetch_permit_available": demo_permit_availability}
                 if args.demo else {}
             ))
             self.send_response(response["statusCode"])

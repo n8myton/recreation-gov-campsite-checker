@@ -103,12 +103,18 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert "My Searches" in html["body"]
     assert 'id="allow-mixed-sites" type="checkbox"' in html["body"]
     assert "Allow splitting across sites" in html["body"]
-    assert 'data-radar-view="combined"' in html["body"]
-    assert 'data-radar-view="campgrounds"' in html["body"]
-    assert 'data-weeks="24"' in html["body"]
+    assert 'id="radar-view"' in html["body"]
+    assert '<option value="combined">' in html["body"]
+    assert '<option value="campgrounds">' in html["body"]
+    assert 'id="radar-horizon"' in html["body"]
+    assert '<option value="24">6 months' in html["body"]
     assert 'id="favorite-submit"' in html["body"]
     assert 'id="favorite-done"' in html["body"]
-    assert "Fri–Sat alerts for favorites" in html["body"]
+    assert "Fri–Sat alerts" in html["body"]
+    for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
+                   'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
+                   'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
+        assert marker in html["body"]
     preflight = request("OPTIONS", v2=True, path="/prod/api/searches", auth=False)
     assert preflight["statusCode"] == 204
     assert preflight["body"] == ""
@@ -119,6 +125,181 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert request("GET", "delete")["statusCode"] == 405
 
 
+def test_search_form_builds_campground_and_permit_payloads(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the inline search form.")
+    request, *_ = app
+    html = request()["body"]
+    payload = html[html.index("  function searchPayload("):html.index("  form.addEventListener('submit'")]
+    direct_id = html[html.index("  function directId("):html.index("  function permitDetails(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const nameInput = {value: 'Weekend'}, start = {value: '2027-01-01'}, end = {value: '2027-01-03'};
+      const nights = {value: '2'}, weekends = {checked: true}, selectedParks = new Map();
+      const campground = {value: '', focus() {}}, permitInput = {value: '445856', focus() {}};
+      const controls = {'allow-mixed-sites': {checked: true}, 'group-size': {value: '3'},
+        'permit-weekends': {checked: false}, 'manual-permit': {}, 'division-ids': {focus() {}}};
+      const get = (id) => controls[id];
+      let kind = 'campground', ids = ['8561', '8562'], editing;
+      const divisionIds = () => ids;
+    """ + direct_id + payload + """
+      assert.throws(searchPayload, /Select a campground/);
+      selectedParks.set('232471', {});
+      selectedParks.set('232447', {});
+      campground.value = 'https://www.recreation.gov/camping/campgrounds/232471';
+      assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
+        parks: ['232471', '232447'], weekends_only: true, allow_mixed_sites: true, nights: 2});
+      nights.value = '';
+      assert.equal(Object.hasOwn(searchPayload(), 'nights'), false);
+      editing = {name: 'Weekend'};
+      assert.equal(searchPayload().nights, null);
+      end.value = '';
+      assert.throws(searchPayload, /Choose both dates/);
+      end.value = start.value;
+      assert.throws(searchPayload, /Check-out must be after check-in/);
+      end.value = '2027-01-03';
+      kind = 'permit';
+      assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
+        search_type: 'permit', permit_id: '445856', division_ids: ['8561', '8562'], group_size: 3, weekends_only: false});
+      ids = ['invalid'];
+      assert.throws(searchPayload, /numeric division IDs/);
+      assert.equal(controls['manual-permit'].open, true);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_enter_searches_permits_without_submitting_the_form(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the permit lookup.")
+    request, *_ = app
+    html = request()["body"]
+    handler = html[html.index("  get('permit-query').addEventListener('keydown'"):
+                   html.index("  for (const control of form.querySelectorAll('[data-permit-region]'))")]
+    script = """
+      const assert = require('node:assert/strict');
+      let callback, searches = 0, prevented = 0;
+      const get = () => ({addEventListener: (_event, handler) => callback = handler});
+      const lookupPermits = () => searches++;
+      const event = {preventDefault: () => prevented++};
+    """ + handler + """
+      callback({...event, key: 'Escape'});
+      callback({...event, key: 'Enter', isComposing: true});
+      assert.equal(searches, 0);
+      assert.equal(prevented, 0);
+      callback({...event, key: 'Enter'});
+      assert.equal(searches, 1);
+      assert.equal(prevented, 1);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_search_overflow_menu_opens_above_the_bottom_navigation_when_needed(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the search menu.")
+    request, *_ = app
+    html = request()["body"]
+    placement = html[html.index("  function positionSearchMenu("):html.index("  function searchCard(")]
+    script = """
+      const assert = require('node:assert/strict');
+      let bottom = 700, opensUp;
+      const document = {querySelector: () => ({getBoundingClientRect: () => ({top: 736})})};
+      const overflow = {
+        open: true, getBoundingClientRect: () => ({bottom}),
+        classList: {toggle: (name, value) => { assert.equal(name, 'opens-up'); opensUp = value; }},
+      };
+      const menu = {getBoundingClientRect: () => ({height: 150})};
+    """ + placement + """
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, true);
+      bottom = 400;
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, false);
+      overflow.open = false;
+      bottom = 700;
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, false);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_calendar_edits_only_the_end_of_an_ongoing_search(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise date selection.")
+    request, *_ = app
+    html = request()["body"]
+    selection = html[html.index("  function hasPastStart("):html.index("  function renderCalendar(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const today = () => '2027-01-10';
+      const start = {value: ''}, end = {value: ''}, presets = [];
+      const dateSummary = () => {};
+      const get = () => ({querySelector: () => null});
+      let editing, kind, pickingEnd = false;
+    """ + selection + """
+      for (kind of ['campground', 'permit']) {
+        editing = {start_date: '2027-01-05'};
+        start.value = editing.start_date;
+        end.value = '2027-01-12';
+        chooseCalendarDate('2027-01-09');
+        assert.equal(end.value, '2027-01-12');
+        chooseCalendarDate('2027-01-15');
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, '2027-01-15');
+        chooseCalendarDate(today());
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, kind === 'permit' ? today() : '2027-01-15');
+        chooseCalendarDate('2027-01-11');
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, '2027-01-11');
+        start.value = end.value = '';
+        chooseCalendarDate('2027-01-11');
+        assert.equal(start.value, '2027-01-11');
+        assert.equal(end.value, '');
+        chooseCalendarDate('2027-01-13');
+        assert.equal(end.value, '2027-01-13');
+      }
+      editing = null;
+      kind = 'campground';
+      start.value = end.value = '';
+      chooseCalendarDate(today());
+      assert.equal(start.value, today());
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_mobile_theme_colors_preserve_readable_contrast(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise inline theme handling.")
+    request, *_ = app
+    html = request()["body"]
+    helpers = html[html.index("  function colorChannels("):html.index("  const syncTheme")]
+    script = "const assert = require('node:assert/strict');\n" + helpers + """
+      const ratio = (a, b) => (Math.max(luminance(a), luminance(b)) + .05) / (Math.min(luminance(a), luminance(b)) + .05);
+      const color = colorChannels;
+      const white = color('#fff'), black = color('#000');
+      assert.deepEqual(readableColor(white, black), white);
+      assert.equal(color('transparent'), null);
+      for (const [fg, ...backgrounds] of [
+        ['#fff', '#5288c1'], ['#fff', '#4795d2'], ['#d65d64', '#fff', '#f1f5f2'],
+        ['#51685e', '#182923', '#24332d'], ['#db5e62', '#282e37'],
+      ]) {
+        const bg = backgrounds.map(color), adjusted = readableColor(color(fg), ...bg);
+        assert.ok(bg.every((surface) => ratio(adjusted, surface) >= 4.5));
+      }
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_explore_filters_cached_nights_and_sites_without_refetching(app):
     node = shutil.which("node")
     if not node:
@@ -127,7 +308,7 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
     html = request()["body"]
     radar = html[html.index("  function radarRange("):html.index("  function renderCombined(")]
     handlers = html[html.index("  get('radar-weekends').addEventListener"):
-                    html.index("  for (const control of document.querySelectorAll('[data-radar-view]'))")]
+                    html.index("  get('radar-view').addEventListener")]
     script = """
       const assert = require('node:assert/strict');
       const day = 86400000, today = () => '2027-01-01';
@@ -136,15 +317,12 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
       let radarData, radarVersion = 0, radarDate = '', radarView = 'combined', loaded = true, weeks = 4;
       let display, simulateError = false;
       const checkbox = {checked: false, addEventListener: (_type, handle) => checkbox.change = handle};
-      const horizonClicks = new Map();
-      const horizons = [2, 6].map((n) => ({
-        dataset: {weeks: String(n)}, setAttribute() {}, addEventListener: (_type, handle) => horizonClicks.set(n, handle),
-      }));
-      const document = {querySelectorAll: () => horizons};
+      const horizon = {addEventListener: (_type, handle) => horizon.change = handle};
       const radar = {replaceChildren() {}, append() {}};
-      const get = (id) => id === 'radar-weekends' ? checkbox : radar;
+      const get = (id) => ({'radar-weekends': checkbox, 'radar-horizon': horizon, radar})[id];
       const element = () => ({append() {}});
       const button = () => ({});
+      const skeleton = () => ({});
       const days = ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-18']
         .map((date) => ({date, open_count: 1}));
       const sites = [
@@ -175,11 +353,11 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
         checkbox.checked = false;
         checkbox.change();
         assert.equal(display.jobs[0].result.total_open_sites, 2);
-        horizonClicks.get(2)();
+        horizon.change({target: {value: '2'}});
         assert.equal(calls.length, 1);
         assert.equal(display.range.end_date, '2027-01-15');
         assert.equal(display.jobs[0].result.total_open_sites, 1);
-        horizonClicks.get(6)();
+        horizon.change({target: {value: '6'}});
         assert.equal(calls.length, 2);
         await new Promise(setImmediate);
         favorites[0] = {id: '2'};
@@ -341,6 +519,8 @@ def test_search_lifecycle(app, valid_search):
     assert json.loads(first["body"]) == {
         "searches": [], "archived_searches": [], "favorites": [], "user": USER,
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
+        "favorite_permits": [],
+        "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
     }
     load.assert_called_once_with("bucket", USER["id"])
 
@@ -380,7 +560,231 @@ def test_searches_includes_archived_searches(app):
     assert json.loads(request(action="searches")["body"]) == {
         "searches": [], "archived_searches": [archived], "favorites": [], "user": USER,
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
+        "favorite_permits": [],
+        "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
     }
+
+
+def test_update_campground_search(app, valid_search):
+    request, _, save, _, storage = app
+    existing = mini_app.new_search(valid_search, valid_search["name"])
+    existing.update(enabled=False, last_availability_state={"has_sites": True}, priority="high")
+    storage["searches"] = [existing]
+    dates = {
+        "start_date": (date.fromisoformat(existing["start_date"]) + timedelta(days=7)).isoformat(),
+        "end_date": (date.fromisoformat(existing["end_date"]) + timedelta(days=7)).isoformat(),
+    }
+    update = {"original_name": "upper pines", "name": "Yosemite", "parks": [
+        "232471", "https://www.recreation.gov/camping/campgrounds/232447", "232471",
+    ], **dates, "nights": 2, "weekends_only": True, "allow_mixed_sites": True}
+    response = request("POST", path="/api/update", body=update)
+    expected = {
+        **existing, "name": "Yosemite", "parks": ["232471", "232447"], **dates, "nights": 2,
+        "weekends_only": True, "allow_mixed_sites": True, "last_availability_state": None,
+    }
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"search": expected, "searches": [expected]}
+    assert existing["last_availability_state"] == {"has_sites": True}
+    fallback = request("POST", "update", {"name": "Yosemite", "park_id": "42"})
+    assert json.loads(fallback["body"])["search"]["parks"] == ["42"]
+    assert storage["searches"][0]["created_at"] == existing["created_at"]
+    assert save.call_count == 2
+
+
+@pytest.mark.parametrize("cleared_nights", [None, ""])
+@pytest.mark.parametrize("days, weekends_only, expected_nights", [
+    (1, False, 1), (5, False, 5), (1, True, 1), (5, True, 2),
+])
+def test_update_resets_cleared_nights(app, valid_search, cleared_nights, days, weekends_only, expected_nights):
+    request, _, _, _, storage = app
+    existing = mini_app.new_search({**valid_search, "nights": 3}, valid_search["name"])
+    storage["searches"] = [existing]
+    end = date.fromisoformat(existing["start_date"]) + timedelta(days=days)
+    response = request("POST", "update", {
+        "original_name": existing["name"], "end_date": end.isoformat(),
+        "weekends_only": weekends_only, "nights": cleared_nights,
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"]["nights"] == expected_nights
+    assert storage["searches"][0]["nights"] == expected_nights
+
+
+def test_update_permit_search(app, valid_search):
+    request, _, _, _, storage = app
+    dates = {key: valid_search[key] for key in ("start_date", "end_date")}
+    end = date.fromisoformat(dates["end_date"]) + timedelta(days=7)
+    existing = mini_app.new_search({**dates, "search_type": "permit", "permit_id": "445856",
+                                    "division_ids": ["8562"]}, "Hulk")
+    storage["searches"] = [existing]
+    response = request("POST", "update", {
+        "original_name": "Hulk", "permit_id": "233262", "division_ids": ["451"],
+        "group_size": 4, "weekends_only": True, "end_date": end.isoformat(),
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"] == {
+        **existing, "permits": ["233262"], "division_ids": ["451"], "group_size": 4,
+        "weekends_only": True, "end_date": end.isoformat(),
+    }
+
+
+def test_update_can_keep_the_original_start_date_of_an_ongoing_search(app, valid_search):
+    request, _, save, _, storage = app
+    existing = mini_app.new_search(valid_search, valid_search["name"])
+    start = date.fromisoformat(existing["start_date"]) - timedelta(days=7)
+    storage["searches"] = [{**existing, "start_date": start.isoformat()}]
+    response = request("POST", "update", {"name": existing["name"], "nights": 2})
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"]["start_date"] == start.isoformat()
+    assert request("POST", "update", {
+        "name": existing["name"], "start_date": (start - timedelta(days=1)).isoformat(),
+    })["statusCode"] == 400
+    assert save.call_count == 1
+
+
+def test_update_rejects_duplicate_missing_and_invalid_searches(app, valid_search):
+    request, _, save, _, storage = app
+    first = mini_app.new_search(valid_search, valid_search["name"])
+    storage["searches"] = [first, {**first, "name": "Other"}]
+    for change, status in [
+        ({"original_name": first["name"], "name": "oThEr"}, 409),
+        ({"original_name": "missing"}, 404),
+        ({"original_name": first["name"], "parks": []}, 400),
+        ({}, 400),
+    ]:
+        assert request("POST", "update", change)["statusCode"] == status
+    save.assert_not_called()
+    assert storage["searches"][0] == first
+    save.return_value = False
+    save.side_effect = None
+    assert request("POST", "update", {"name": first["name"]})["statusCode"] == 500
+
+
+def test_create_deduplicates_campgrounds(app, valid_search):
+    request, *_ = app
+    response = request("POST", "searches", {**valid_search, "parks": ["42", "43", 42]})
+    assert response["statusCode"] == 201
+    assert json.loads(response["body"])["search"]["parks"] == ["42", "43"]
+
+
+def test_permit_availability_calendar_filters_and_fills_days(app, monkeypatch):
+    request, load, _, _, _ = app
+    fetch = Mock(return_value={
+        "8561": {"2026-07-03": 4, "2026-07-04": 1, "2026-07-05": 4},
+        "8562": {"2026-07-03": 2, "2026-07-05": 4},
+    })
+    monkeypatch.setattr(mini_app.RecreationClient, "get_permit_availability", fetch)
+    query = {"permit_id": "https://www.recreation.gov/permits/445856", "division_id": "8562",
+             "start_date": "2026-07-02", "end_date": "2026-07-05", "group_size": "2",
+             "weekends_only": "true"}
+    response = request(path="/api/permit_availability", query=query)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {
+        "permit_id": "445856", "division_id": "8562", "start_date": "2026-07-02",
+        "end_date": "2026-07-05",
+        "days": [
+            {"date": "2026-07-03", "open_count": 1, "divisions": [{"division_id": "8562", "remaining": 2}]},
+            {"date": "2026-07-04", "open_count": 0, "divisions": []},
+        ],
+        "total_open_days": 1, "permit_url": "https://www.recreation.gov/permits/445856",
+    }
+    fetch.assert_called_once_with("445856", datetime(2026, 7, 2), datetime(2026, 7, 5))
+    response = request(action="permit_availability", query={
+        **query, "division_id": "", "start_date": "2026-07-03", "end_date": "2026-07-03",
+    })
+    assert json.loads(response["body"])["days"][0]["open_count"] == 2
+    load.assert_not_called()
+
+
+def test_permit_availability_empty_invalid_and_upstream_error(app):
+    request, *_ = app
+    fetch = Mock(side_effect=mini_app.RecreationRequestError(429, "Rate limited"))
+    options = {"fetch_permit_available": fetch}
+    query = {"permit_id": "445856", "start_date": "2026-07-03", "end_date": "2026-07-04"}
+    for change in ({"permit_id": ""}, {"division_id": "x"}, {"group_size": "0"},
+                   {"end_date": "2026-07-02"}):
+        assert request(action="permit_availability", query={**query, **change},
+                       endpoint_options=options)["statusCode"] == 400
+    fetch.assert_not_called()
+    assert request(action="permit_availability", query=query, endpoint_options=options)["statusCode"] == 502
+    empty = mini_app.fetch_permit_availability_calendar("445856", "2026-07-05", "2026-07-05",
+                                                       weekends_only=True, fetch_permit_avail=lambda *_: {})
+    assert empty["days"] == []
+    assert empty["total_open_days"] == 0
+
+
+def test_favorite_permits_lifecycle(app):
+    request, _, save, _, storage = app
+    hulk = {"permit_id": "445856", "division_id": "8562", "name": "Incredible Hulk",
+            "division_name": "Little Slide Canyon", "permit_name": "Humboldt-Toiyabe Wilderness",
+            "trailhead": "Twin Lakes", "region": "Eastern Sierra"}
+    favorite = {**hulk, "id": "445856:8562"}
+    wild = {"permit_id": "233262", "name": "Inyo"}
+    response = request("POST", "favorite_permits", {"action": "add", "permit": hulk})
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"favorite_permits": [favorite]}
+    response = request("POST", "favorite_permits", {"action": "add_many", "permits": [hulk, wild, wild]})
+    assert json.loads(response["body"])["favorite_permits"] == [
+        favorite, {**wild, "id": "233262", "division_id": None},
+    ]
+    assert json.loads(request(action="searches")["body"])["favorite_permits"] == storage["favorite_permits"]
+    too_many = [{"permit_id": str(i), "name": "Permit"} for i in range(11)]
+    for payload in ({"action": "add_many", "permits": too_many}, {"action": "add", "permit": {}},
+                    {"action": "remove", "id": "bad"}):
+        assert request("POST", "favorite_permits", payload)["statusCode"] == 400
+    assert save.call_count == 2
+    storage["favorite_permit_weekend_alerts"] = {
+        "enabled": True, "last_availability_states": {"445856": {"has_sites": True}, "233262": {}},
+    }
+    assert request("POST", "favorite_permits", {"action": "remove", "id": favorite["id"]})["statusCode"] == 200
+    assert storage["favorite_permit_weekend_alerts"]["last_availability_states"] == {"233262": {}}
+    response = request("POST", "favorite_permits", {"action": "remove", "permit_id": "233262"})
+    assert json.loads(response["body"]) == {"favorite_permits": []}
+
+
+@pytest.mark.parametrize("division_id", ["8562", None])
+def test_removing_favorite_permit_preserves_other_trailheads(app, division_id):
+    request, _, _, _, storage = app
+    permit_id = "445856"
+    removed = {"permit_id": permit_id, "division_id": division_id, "name": "Incredible Hulk"}
+    remaining = {"permit_id": permit_id, "division_id": "85621", "name": "Other trailhead"}
+    assert request("POST", "favorite_permits", {
+        "action": "add_many", "permits": [removed, remaining],
+    })["statusCode"] == 200
+    remaining_date = "85621:2026-07-04"
+    state = {
+        "has_sites": True, "site_count": 2,
+        "favorite_permit_dates": ["8562:2026-07-03", remaining_date],
+    }
+    unrelated = {"has_sites": False}
+    storage["favorite_permit_weekend_alerts"] = {
+        "enabled": True, "last_availability_states": {permit_id: state, "233262": unrelated},
+    }
+    response = request("POST", "favorite_permits", {
+        "action": "remove", "permit_id": permit_id, "division_id": division_id,
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {
+        "favorite_permits": [{**remaining, "id": "445856:85621"}],
+    }
+    expected = {"233262": unrelated}
+    if division_id:
+        expected[permit_id] = {**state, "favorite_permit_dates": [remaining_date]}
+    assert storage["favorite_permit_weekend_alerts"]["last_availability_states"] == expected
+
+
+def test_favorite_permit_alert_settings(app):
+    request, _, save, _, storage = app
+    assert request("POST", "favorite_permit_alerts", {"enabled": True})["statusCode"] == 200
+    settings = {"enabled": True, "weeks": 12, "group_size": 2}
+    assert storage["favorite_permit_weekend_alerts"] == settings
+    storage["favorite_permit_weekend_alerts"]["last_availability_states"] = {"445856": {"has_sites": True}}
+    assert request("POST", "favorite_permit_alerts", settings)["statusCode"] == 200
+    assert "last_availability_states" in storage["favorite_permit_weekend_alerts"]
+    response = request("POST", "favorite_permit_alerts", {**settings, "group_size": 3})
+    assert json.loads(response["body"]) == {"favorite_permit_weekend_alerts": {**settings, "group_size": 3}}
+    for invalid in ({"enabled": 1}, {"weeks": 0}, {"weeks": 25}, {"group_size": 0}, {"group_size": True}):
+        assert request("POST", "favorite_permit_alerts", {**settings, **invalid})["statusCode"] == 400
+    assert save.call_count == 3
 
 
 def test_campground_availability_across_months(app, monkeypatch):
@@ -740,6 +1144,8 @@ def test_invalid_create_requests(app, valid_search, key, value):
     ("GET", "campgrounds"), ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"),
     ("POST", "toggle_mixed_sites"), ("POST", "check"),
     ("GET", "permits"), ("GET", "permit_divisions"),
+    ("POST", "update"), ("GET", "permit_availability"),
+    ("POST", "favorite_permits"), ("POST", "favorite_permit_alerts"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app
