@@ -12,6 +12,7 @@ import access_control
 import campsite_handler
 import mini_app
 import telegram_handler
+from telegram_handler import load_user_config as s3_load_user_config
 from tests.test_mini_app import NOW, TOKEN, signed_data
 
 
@@ -323,4 +324,29 @@ def test_s3_conditional_write_retries_against_latest_invite_state(monkeypatch):
         read_invite({**issued, "used_by": SECOND["id"]}, '"redeemed"')
         with pytest.raises(access_control.InviteError, match="already been used"):
             access_control.redeem_invite(BUCKET, issued["code"], FRIEND)
+        s3.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_referral_initializes_config_without_bucket_wide_list(app, monkeypatch, existing):
+    request, webhook, send, _, _, _ = app
+    code, _ = create_invite(request)
+    client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
+    monkeypatch.setattr(telegram_handler, "load_user_config", s3_load_user_config)
+    monkeypatch.setattr(telegram_handler.boto3, "client", lambda _: client)
+    key = {"Bucket": BUCKET, "Key": f"users/telegram_{FRIEND['id']}.json"}
+    default = telegram_handler.default_user_config(FRIEND["id"])
+    write = {**key, "IfNoneMatch": "*", "ContentType": "application/json", "Body": json.dumps(default).encode()}
+    with Stubber(client) as s3:
+        s3.add_client_error("get_object", service_error_code="AccessDenied", expected_params=key)
+        if existing:
+            s3.add_client_error("put_object", service_error_code="PreconditionFailed", expected_params=write)
+            config = {**default, "searches": [{"name": "Existing trip"}]}
+            s3.add_response("get_object", {"Body": io.BytesIO(json.dumps(config).encode())}, key)
+        else:
+            s3.add_response("put_object", {}, write)
+        assert webhook(f"/start ref_{code}") == 200
+        assert "Welcome to Campbot" in send.call_args_list[0].args[1]
+        assert default["user_id"] == str(FRIEND["id"])
+        assert default["searches"] == default["archived_searches"] == []
         s3.assert_no_pending_responses()

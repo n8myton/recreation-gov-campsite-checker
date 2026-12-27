@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import re
 import recgov
 import access_control
+from botocore.exceptions import ClientError
 from mini_app import handle_mini_app_request, mini_app_route, parse_permit_input
 
 LOG = logging.getLogger(__name__)
@@ -49,31 +50,50 @@ def send_telegram_notification(chat_id, text, bot_token, reply_markup=None, *, p
     
     return json.loads(result)
 
+def default_user_config(user_id):
+    return {
+        "version": "1.0",
+        "user_id": str(user_id),
+        "notification_settings": {
+            "telegram_enabled": True,
+            "pushover_enabled": False,
+            "only_notify_on_availability": True,
+            "include_search_name_in_notification": True
+        },
+        "searches": [],
+        "archived_searches": []
+    }
+
+
 def load_user_config(bucket_name, user_id):
-    """Load user-specific search configuration from S3"""
+    """Load or initialize a user-specific search configuration in S3."""
     s3 = boto3.client('s3')
     config_key = f"users/telegram_{user_id}.json"
-    
+    key = {"Bucket": bucket_name, "Key": config_key}
+
     try:
-        response = s3.get_object(Bucket=bucket_name, Key=config_key)
+        try:
+            response = s3.get_object(**key)
+        except s3.exceptions.NoSuchKey:
+            config = default_user_config(user_id)
+            return config if save_user_config(bucket_name, user_id, config) else None
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "AccessDenied":
+                raise
+            # A missing object can look like AccessDenied with prefix-scoped ListBucket.
+            config = default_user_config(user_id)
+            try:
+                s3.put_object(
+                    **key, Body=json.dumps(config).encode(), ContentType="application/json", IfNoneMatch="*",
+                )
+            except ClientError as write_error:
+                if write_error.response["Error"]["Code"] != "PreconditionFailed":
+                    raise
+                response = s3.get_object(**key)
+            else:
+                return config
         config_content = response['Body'].read().decode('utf-8')
         return json.loads(config_content)
-    except s3.exceptions.NoSuchKey:
-        # Create default config for new user
-        default_config = {
-            "version": "1.0",
-            "user_id": str(user_id),
-            "notification_settings": {
-                "telegram_enabled": True,
-                "pushover_enabled": False,
-                "only_notify_on_availability": True,
-                "include_search_name_in_notification": True
-            },
-            "searches": [],
-            "archived_searches": []
-        }
-        save_user_config(bucket_name, user_id, default_config)
-        return default_config
     except Exception as e:
         LOG.error("Error loading user config for %s: %s", user_id, e)
         return None
@@ -694,6 +714,8 @@ def handle_referral_start(event, bot_token, bucket_name, code, user, chat_id):
     except access_control.InviteError as error:
         send_telegram_notification(chat_id, str(error), bot_token)
         return
+
+    load_user_config(bucket_name, joined["id"])
 
     mini_app_url = get_mini_app_url(event)
     keyboard = {"inline_keyboard": [[{
