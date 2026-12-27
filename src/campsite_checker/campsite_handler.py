@@ -928,7 +928,10 @@ def check_permit_release_reminders(bucket_name):
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
 
     def notify(user_id, text):
-        return send_telegram_notification(bot_token, user_id, text, parse_mode=None)
+        response = send_telegram_notification(bot_token, user_id, text, parse_mode=None)
+        if (response or {}).get("ok"):
+            record_notification(bucket_name, user_id, notification_entry("reminder", "Permit release reminder", text))
+        return response
 
     configs = get_all_user_configs(bucket_name, reminders_only=True)
     if not configs:

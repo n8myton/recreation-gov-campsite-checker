@@ -34,6 +34,37 @@ def test_notification_history_cap_empty_and_write_conflict(monkeypatch, error_co
     assert not handler.record_notification("bucket", 12, entry)
 
 
+@pytest.mark.parametrize("delivery", [{"ok": True}, {"ok": False}, None, OSError("Telegram unavailable")])
+def test_permit_release_reminder_records_only_successful_delivery(monkeypatch, delivery):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler.recgov, "now", lambda: datetime(2027, 7, 9, 6, 55, tzinfo=handler.recgov.PACIFIC))
+    configs = Mock(return_value=[{
+        "_user_id": "12", "permit_release_reminders": True,
+        "favorite_permits": [{"permit_id": "445859"}],
+    }])
+    monkeypatch.setattr(handler, "get_all_user_configs", configs)
+    s3 = Mock()
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    monkeypatch.setattr(handler.boto3, "client", lambda _: s3)
+    send = Mock(side_effect=[delivery])
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+
+    delivered = delivery == {"ok": True}
+    assert handler.check_permit_release_reminders("bucket") == int(delivered)
+    send.assert_called_once()
+    writes = s3.put_object.call_args_list
+    assert len(writes) == 1 + int(delivered)
+    if delivered:
+        history = writes[1].kwargs
+        assert history["Bucket"] == "bucket"
+        assert history["Key"] == "users/telegram_12_notifications.json"
+        entry, = json.loads(history["Body"])
+        assert entry["type"] == "reminder"
+        assert entry["title"] == "Permit release reminder"
+        assert "2027-07-16" in entry["message"]
+        assert entry["url"] == "https://www.recreation.gov/permits/445859/registration"
+
+
 @pytest.fixture
 def search(monkeypatch):
     park_info = {
