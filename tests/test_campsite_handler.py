@@ -4,9 +4,56 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 import camping
 import campsite_handler as handler
+import notification_history
+
+
+def test_notification_history_cap_empty_and_write_conflict(monkeypatch):
+    s3 = Mock()
+    monkeypatch.setattr(notification_history.boto3, "client", lambda _: s3)
+    not_found = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    s3.get_object.side_effect = not_found
+    assert handler.load_notifications("bucket", 12) == []
+    old = [{"timestamp": f"2026-01-01T00:00:{i:02}Z"} for i in range(50)]
+    entry = {"timestamp": "2026-01-01T00:01:00Z", "message": "open"}
+    s3.get_object.side_effect = [
+        not_found, {"Body": BytesIO(json.dumps(old).encode()), "ETag": "version"},
+    ]
+    s3.put_object.side_effect = [ClientError({"Error": {"Code": "412"}}, "PutObject"), None]
+    assert handler.record_notification("bucket", 12, entry)
+    first, second = [item.kwargs for item in s3.put_object.call_args_list]
+    assert first["IfNoneMatch"] == "*" and second["IfMatch"] == "version"
+    assert second["Key"] == "users/telegram_12_notifications.json"
+    entries = json.loads(second["Body"])
+    assert entries == [entry, *reversed(old[1:])]
+    s3.get_object.side_effect = OSError("offline")
+    assert not handler.record_notification("bucket", 12, entry)
+
+
+def test_planned_permit_reminders_are_opt_in_and_deduplicated(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler.recgov, "now", lambda: datetime(2026, 1, 1, 7, tzinfo=handler.recgov.PACIFIC))
+    s3 = Mock()
+    monkeypatch.setattr(handler.boto3, "client", lambda _: s3)
+    send = Mock(return_value={"ok": True})
+    record = Mock()
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+    monkeypatch.setattr(handler, "record_delivered_notification", record)
+    assert handler.send_planned_permit_reminders("bucket", {"_user_id": "12"}) == 0
+    send.assert_not_called()
+    config = {"_user_id": "12", "settings": {"permit_reminders": {
+        "weekends": True, "date": "2026-01-01", "permit_id": "445860",
+    }}}
+    assert handler.send_planned_permit_reminders("bucket", config) == 2
+    assert all(item.kwargs["IfNoneMatch"] == "*" for item in s3.put_object.call_args_list)
+    assert "https://www.recreation.gov/permits/445860" in send.call_args_list[0].args[2]
+    assert record.call_count == 2
+    s3.put_object.side_effect = ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+    assert handler.send_planned_permit_reminders("bucket", config) == 0
+    assert send.call_count == 2
 
 
 @pytest.fixture

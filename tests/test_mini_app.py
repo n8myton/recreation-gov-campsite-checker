@@ -315,6 +315,7 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
       const iso = (time) => new Date(time).toISOString().slice(0, 10);
       const favorites = [{id: '1'}], calls = [];
       let radarData, radarVersion = 0, radarDate = '', radarView = 'combined', loaded = true, weeks = 4;
+      let browsePark, radarRequest;
       let display, simulateError = false;
       const checkbox = {checked: false, addEventListener: (_type, handle) => checkbox.change = handle};
       const horizon = {addEventListener: (_type, handle) => horizon.change = handle};
@@ -379,6 +380,57 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
     """
     completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
     assert completed.returncode == 0, completed.stderr
+
+
+def test_activity_is_scoped_to_authenticated_user_and_shows_health(app):
+    request, *_ = app
+    health = {"state": "throttled", "status": 429, "retry_until": NOW + 300}
+    entry = {"type": "permit", "title": "Permit opened", "message": "Open", "timestamp": "2026-01-01T00:00:00Z"}
+    load = Mock(return_value=[entry])
+    options = {"load_notifications_fn": load, "get_api_health_fn": Mock(return_value=health)}
+    assert request(path="/prod/api/activity", auth=False, endpoint_options=options)["statusCode"] == 401
+    load.assert_not_called()
+    response = request(path="/prod/api/activity", endpoint_options=options)
+    assert json.loads(response["body"]) == {"notifications": [entry], "api_health": health}
+    load.assert_called_once_with("bucket", USER["id"])
+    load.return_value = []
+    assert json.loads(request(action="activity", endpoint_options=options)["body"])["notifications"] == []
+    assert json.loads(request(action="searches", endpoint_options=options)["body"])["api_health"] == health
+    load.side_effect = OSError
+    assert request(action="activity", endpoint_options=options)["statusCode"] == 502
+
+
+def test_settings_defaults_and_partial_updates(app):
+    request, _, save, _, storage = app
+    assert json.loads(request(action="searches")["body"])["settings"] == mini_app.SETTINGS_DEFAULTS
+    response = request("POST", "settings", {
+        "theme": "dark", "quiet_hours": {"enabled": False}, "default_group_size": 4,
+        "notifications": {"api_alerts": False},
+        "permit_reminders": {"weekends": True, "date": "2026-01-02", "permit_id": "445860"},
+    })
+    settings = json.loads(response["body"])["settings"]
+    assert response["statusCode"] == 200
+    assert settings == {"theme": "dark", "quiet_hours": {"enabled": False, "start_hour": 23, "end_hour": 6},
+                        "default_group_size": 4, "notifications": {"api_alerts": False, "error_alerts": True},
+                        "permit_reminders": {"weekends": True, "date": "2026-01-02", "permit_id": "445860"}}
+    assert storage["settings"] == settings and storage["searches"] == []
+    save.return_value = False
+    save.side_effect = None
+    assert request("POST", "settings", {"theme": "system"})["statusCode"] == 500
+
+
+@pytest.mark.parametrize("patch", [
+    {"theme": "blue"}, {"default_group_size": True}, {"default_group_size": 0},
+    {"quiet_hours": {"start_hour": 24}}, {"quiet_hours": "off"},
+    {"notifications": {"error_alerts": 1}}, {"wrong": True},
+    {"permit_reminders": {"date": "2026-01-01", "permit_id": "445860"}},
+    {"permit_reminders": {"date": "2026-01-02"}},
+    {"permit_reminders": {"permit_id": "https://example.com/permits/445860"}},
+])
+def test_settings_reject_invalid_updates(app, patch):
+    request, _, save, *_ = app
+    assert request("POST", "settings", patch)["statusCode"] == 400
+    save.assert_not_called()
 
 
 def test_campground_lookup_filters_and_formats_results(app, monkeypatch):
@@ -521,6 +573,7 @@ def test_search_lifecycle(app, valid_search):
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
+        "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
     }
     load.assert_called_once_with("bucket", USER["id"])
 
@@ -562,6 +615,7 @@ def test_searches_includes_archived_searches(app):
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
+        "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
     }
 
 

@@ -107,7 +107,7 @@ def get_all_user_configs(bucket_name):
             return []
         
         for obj in response['Contents']:
-            if obj['Key'].endswith('.json'):
+            if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
                 if config:

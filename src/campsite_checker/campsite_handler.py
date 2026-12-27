@@ -16,6 +16,8 @@ from html import escape
 import re
 
 import recgov
+from notification_history import load_notifications, notification_entry, record_notification
+from botocore.exceptions import ClientError
 
 LOG = logging.getLogger(__name__)
 
@@ -91,12 +93,14 @@ def get_all_user_configs(bucket_name):
             return []
         
         for obj in response['Contents']:
-            if obj['Key'].endswith('.json'):
+            if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
                 if config and (
                     config.get("searches") or build_favorite_weekend_search(config)
                     or build_favorite_permit_weekend_searches(config)
+                    or any(config.get("settings", {}).get("permit_reminders", {}).get(key)
+                           for key in ("weekends", "date"))
                 ):
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
@@ -573,8 +577,10 @@ def notify_user(result, user_config, search_config):
                             formatted_message = message
                         
                         telegram_result = send_telegram_notification(bot_token, user_id, formatted_message)
-                    if telegram_result and telegram_result.get('ok'):
+                    if bot_token and telegram_result and telegram_result.get('ok'):
                         notifications_sent += 1
+                        record_delivered_notification(user_id, "permit" if is_permit else "campground",
+                                                      search_name, formatted_message)
                         result['telegram_notification_sent'] = True
                         result['notification_reason'] = reason
                         LOG.info("Sent notification to user %s: %s", user_id, reason)
@@ -630,7 +636,8 @@ def _send_error_notification(result, user_config):
     notification_settings = user_config.get('notification_settings', {})
     
     # Send Telegram notification if enabled
-    if notification_settings.get('telegram_enabled', True):
+    if (notification_settings.get('telegram_enabled', True)
+        and user_config.get("settings", {}).get("notifications", {}).get("error_alerts", True)):
         user_id = user_config.get('_user_id')
         if user_id:
             try:
@@ -638,8 +645,9 @@ def _send_error_notification(result, user_config):
                 if bot_token:
                     formatted_message = f"<b>{title}</b>\n\n{message}"
                     telegram_result = send_telegram_notification(bot_token, user_id, formatted_message)
-                if telegram_result and telegram_result.get('ok'):
+                if bot_token and telegram_result and telegram_result.get('ok'):
                     notifications_sent += 1
+                    record_delivered_notification(user_id, "error", title, formatted_message)
                     result['telegram_notification_sent'] = True
                     LOG.info("Sent error notification to user %s", user_id)
             except Exception as telegram_error:
@@ -647,6 +655,11 @@ def _send_error_notification(result, user_config):
                 result['telegram_notification_error'] = str(telegram_error)
     
     return notifications_sent
+
+def record_delivered_notification(user_id, kind, title, message):
+    bucket = os.environ.get("CONFIG_BUCKET")
+    if bucket:
+        record_notification(bucket, user_id, notification_entry(kind, title, message))
 
 def sanitize_for_telegram(text):
     """Sanitize text for safe Telegram sending"""
@@ -723,7 +736,10 @@ def notify_archived_searches(bot_token, chat_id, archived):
     )
     message = f"📦 <b>Auto-archived expired searches</b>\n\n{details}\n\nUse /archived to view them."
     result = send_telegram_notification(bot_token, chat_id, message)
-    return bool(result and result.get('ok'))
+    delivered = bool(result and result.get('ok'))
+    if delivered:
+        record_delivered_notification(chat_id, "archive", "Expired searches archived", message)
+    return delivered
 
 def handle_manual_check(event, context):
     """Handle manual check requests from Telegram bot"""
@@ -818,13 +834,18 @@ def handle_manual_check(event, context):
                         else:
                             message += "🏕 Book now! 🏕"
                     
-                    send_telegram_notification(bot_token, chat_id, message)
+                    delivery = send_telegram_notification(bot_token, chat_id, message)
+                    if (delivery or {}).get("ok"):
+                        record_delivered_notification(user_id, result.get("search_type", "campground"), search_name, message)
                     LOG.info("Sent availability notification for %s", search_name)
                 elif result.get('error') and bot_token and chat_id:
                     # Only notify for important errors (not transient API issues)
-                    if not result.get('transient') and _should_notify_error(result['error']):
+                    if (not result.get('transient') and _should_notify_error(result['error'])
+                        and user_config.get("settings", {}).get("notifications", {}).get("error_alerts", True)):
                         error_message = f"⚠️ <b>Error in search: {search_name}</b>\n\n{result['error']}\n\nPlease check your search criteria."
-                        send_telegram_notification(bot_token, chat_id, error_message)
+                        delivery = send_telegram_notification(bot_token, chat_id, error_message)
+                        if (delivery or {}).get("ok"):
+                            record_delivered_notification(user_id, "error", search_name, error_message)
                         LOG.info("Sent error notification for %s", search_name)
                     else:
                         LOG.warning("Transient error for %s (not notifying): %s", search_name, result['error'])
@@ -886,6 +907,45 @@ def handle_manual_check(event, context):
             "body": json.dumps({"error": str(e)})
         }
 
+def send_planned_permit_reminders(bucket, config):
+    preferences = config.get("settings", {}).get("permit_reminders", {})
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not preferences or not token or not config.get("notification_settings", {}).get("telegram_enabled", True):
+        return 0
+    now = recgov.now()
+    if now.hour < 7:
+        return 0
+    today = now.date()
+    user_id = config["_user_id"]
+    reminders = []
+    permit_id = preferences.get("permit_id")
+    if preferences.get("date") == today.isoformat() and permit_id and str(permit_id).isdigit():
+        reminders.append(("date", "Planned permit reminder",
+                          f"Today is your planned day to look for a permit.\nhttps://www.recreation.gov/permits/{permit_id}"))
+    if preferences.get("weekends") and today.weekday() == 3:
+        links = dict.fromkeys(f"https://www.recreation.gov/permits/{permit['permit_id']}"
+                              for permit in config.get("favorite_permits", []) if str(permit.get("permit_id", "")).isdigit())
+        reminders.append(("weekend", "Weekend permit reminder",
+                          "Planning a trip this weekend? Check for permits before you go.\n"
+                          + "\n".join(links or ["https://www.recreation.gov/"])))
+    if not reminders:
+        return 0
+    s3 = boto3.client("s3")
+    sent = 0
+    for kind, title, message in reminders:
+        try:
+            s3.put_object(Bucket=bucket, Key=f"users/permit-reminders/{user_id}/{today}/{kind}",
+                          Body=b"", IfNoneMatch="*")
+        except ClientError as error:
+            if error.response["Error"]["Code"] not in ("PreconditionFailed", "412"):
+                LOG.warning("Could not claim permit reminder: %s", type(error).__name__)
+            continue
+        if (send_telegram_notification(token, user_id, message) or {}).get("ok"):
+            record_delivered_notification(user_id, "reminder", title, message)
+            sent += 1
+    return sent
+
+
 def campsite_checker_handler(event, context):
     """
     Main Campsite Checker Lambda handler
@@ -930,7 +990,9 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({"error": error_msg})
             }
         
-        if recgov.is_quiet_hours():
+        user_configs = get_all_user_configs(bucket_name)
+        active_configs = [config for config in user_configs if not recgov.user_is_quiet(config)]
+        if not active_configs and (user_configs or recgov.is_quiet_hours()):
             LOG.info("Quiet hours; skipping scheduled check")
             return {
                 "statusCode": 200,
@@ -949,10 +1011,7 @@ def campsite_checker_handler(event, context):
         total_searches = 0
         archived_count = 0
         
-        # Load all user configurations
-        user_configs = get_all_user_configs(bucket_name)
-        
-        if not user_configs:
+        if not active_configs:
             LOG.info("No user configurations found")
             return {
                 "statusCode": 200,
@@ -966,7 +1025,8 @@ def campsite_checker_handler(event, context):
                 })
             }
         
-        for user_config in user_configs:
+        for user_config in active_configs:
+            notifications_sent += send_planned_permit_reminders(bucket_name, user_config)
             user_id = user_config.get('_user_id', 'unknown')
             has_expired_searches = bool(archive_expired_searches(user_config))
 

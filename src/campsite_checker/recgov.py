@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
+from notification_history import notification_entry, record_notification
+
 LOG = logging.getLogger(__name__)
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -84,6 +86,18 @@ def today():
 def is_quiet_hours(moment=None):
     hour = (moment or now()).astimezone(PACIFIC).hour
     return hour >= QUIET_START_HOUR or hour < QUIET_END_HOUR
+
+
+def user_is_quiet(config):
+    quiet = config.get("settings", {}).get("quiet_hours")
+    if not quiet:
+        return is_quiet_hours()
+    if not quiet.get("enabled", True):
+        return False
+    hour = now().hour
+    start = quiet.get("start_hour", QUIET_START_HOUR)
+    end = quiet.get("end_hour", QUIET_END_HOUR)
+    return start <= hour < end if start <= end else hour >= start or hour < end
 
 
 def month_ttl(month):
@@ -175,6 +189,20 @@ def _check_blocked():
         raise Blocked(state.get("status"), state["until"])
 
 
+def get_api_health():
+    with _lock:
+        stored = _read(BACKOFF_KEY)
+        state = stored if isinstance(stored, dict) else _backoff_state()
+        active = time.time() < state.get("until", 0)
+        status = state.get("status") if active else None
+        return {
+            "state": {429: "throttled", 403: "blocked"}.get(status, "ok"),
+            "status": status, "failures": state.get("failures", 0),
+            "retry_until": state.get("until") if active else None,
+            "last_ok_at": state.get("last_ok_at"), "last_error_at": state.get("last_error_at"),
+        }
+
+
 def before_request():
     """Refuse while backing off, otherwise wait until the next request is due."""
     global _next_request_at
@@ -208,10 +236,15 @@ def record_response(status, retry_after=None):
     global _backoff
     with _lock:
         state = _backoff_state()
+        current = time.time()
         if status == 200:
             # A request sent before a block started must not lift it.
-            if state and time.time() >= state.get("until", 0):
-                _backoff = {}
+            if current >= state.get("until", 0) and (
+                state.get("status") or current - state.get("last_ok_at", 0) >= BROWSE_TTL or "last_ok_at" not in state
+            ):
+                _backoff = {"last_ok_at": current}
+                if "last_error_at" in state:
+                    _backoff["last_error_at"] = state["last_error_at"]
                 _write(BACKOFF_KEY, _backoff)
             return
         # Requests already in flight when a block starts don't lengthen it.
@@ -222,41 +255,49 @@ def record_response(status, retry_after=None):
         wait = min(first * 2 ** min(failures - 1, 10), longest)
         wait = max(wait, _retry_after_seconds(retry_after))
         _backoff = {
-            "status": status, "failures": failures, "until": time.time() + wait,
-            "notified": state.get("notified", False),
+            "status": status, "failures": failures, "until": current + wait, "last_error_at": current,
+            "notified": state.get("notified", False) if status == state.get("status") else False,
         }
+        if "last_ok_at" in state:
+            _backoff["last_ok_at"] = state["last_ok_at"]
         LOG.warning("Recreation.gov returned %s; backing off for %.0f seconds", status, wait)
         # Saved before notifying so a timeout there can't lose the shared pause.
         _write(BACKOFF_KEY, _backoff)
-        if status == 403 and not _backoff["notified"] and _notify_forbidden(wait):
+        if not _backoff["notified"] and _notify_api_backoff(status, wait):
             _backoff["notified"] = True
             _write(BACKOFF_KEY, _backoff)
 
 
-def _notify_forbidden(wait):
-    """Tell every user with Telegram enabled, once per block."""
+def _notify_api_backoff(status, wait):
+    """Tell users once per run of consecutive backoffs of the same kind."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     bucket = os.environ.get("CONFIG_BUCKET")
     if not token or not bucket:
         return False
-    text = ("⚠️ Recreation.gov is refusing CampBot's requests (403). Availability checks are paused "
+    reason = "blocking" if status == 403 else "throttling"
+    text = (f"⚠️ Recreation.gov is {reason} CampBot's requests ({status}). Availability checks are paused "
             f"and will retry in about {round(wait / 60)} minutes, backing off further if still blocked.")
     try:
         listing = _client().list_objects_v2(Bucket=bucket, Prefix="users/telegram_")
-        keys = [item["Key"] for item in listing.get("Contents", []) if item["Key"].endswith(".json")]
+        keys = [item["Key"] for item in listing.get("Contents", [])
+                if item["Key"][len("users/telegram_"):-len(".json")].isdigit() and item["Key"].endswith(".json")]
     except Exception as error:
-        LOG.error("Could not list users for the 403 notice: %s", type(error).__name__)
+        LOG.error("Could not list users for the API backoff notice: %s", type(error).__name__)
         return False
     sent = False
     for key in keys:
         chat_id = key[len("users/telegram_"):-len(".json")]
         try:
             config = json.loads(_client().get_object(Bucket=bucket, Key=key)["Body"].read())
-            if not config.get("notification_settings", {}).get("telegram_enabled", True):
+            if (not config.get("notification_settings", {}).get("telegram_enabled", True)
+                or not config.get("settings", {}).get("notifications", {}).get("api_alerts", True)
+                or user_is_quiet(config)):
                 continue
             data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
             with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=3):
                 sent = True
+            title = "Recreation.gov blocked (403)" if status == 403 else "Recreation.gov throttled (429)"
+            record_notification(bucket, chat_id, notification_entry("api", title, text))
         except Exception as error:
-            LOG.error("Could not send the 403 notice to %s: %s", chat_id, type(error).__name__)
+            LOG.error("Could not send the API backoff notice to %s: %s", chat_id, type(error).__name__)
     return sent

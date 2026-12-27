@@ -36,6 +36,11 @@
       --page-default: #101d19; --card-default: #182923; --ink-default: #ecf5ef;
       --accent-default: #287856; --danger-default: #ffa8ae; --muted-default: #a3b8ae;
     }
+    :root[data-theme-override] {
+      --page: var(--page-default, #f1f5f2); --card: var(--card-default, #fff);
+      --ink: var(--ink-default, #172d25); --accent: var(--accent-default, #1b6b4f);
+      --nav-bg: var(--card);
+    }
     *, *::before, *::after { box-sizing: border-box; }
     [hidden], input[type="hidden"] { display: none !important; }
     body { margin: 0; }
@@ -78,7 +83,7 @@
       background: var(--nav-bg);
     }
     .bottom-nav-inner {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2);
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-1);
       max-width: 36rem; min-height: var(--nav-height); margin: auto; padding-block: var(--space-1);
     }
     .bottom-nav button {
@@ -211,8 +216,13 @@
     }
     #edit-dialog .cta-dock { position: sticky; bottom: calc(-1 * var(--space-2)); margin: 0 calc(-1 * var(--space-2)); }
     #new-panel, body.track-ready #explore-panel { padding-bottom: 68px; }
-    body.has-native-cta #new-panel, body.has-native-cta.track-ready #explore-panel { padding-bottom: 0; }
-    body.has-native-cta .cta-dock { display: none; }
+    .activity-message { white-space: pre-line; overflow-wrap: anywhere; }
+    #api-banner { margin-bottom: var(--space-3); display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+    #api-banner-details { flex: none; }
+    .browse-results { max-height: 13rem; overflow: auto; }
+    #settings-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
+    #weekend-settings .alert-row { flex-wrap: wrap; }
+    #weekend-settings .alert-row .option { white-space: normal; flex: 1 1 10rem; justify-content: space-between; }
     .track-dock:not(.is-pinned) { background: transparent; padding: 0; border: 0; }
     .notice {
       margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 10px;
@@ -265,6 +275,9 @@
     .star { font-size: 1.2rem; color: var(--accent-ink); }
     .picker-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1); }
     .chip-control .inspect { max-width: 100%; min-width: 0; padding-inline: var(--space-3) var(--space-1); text-align: start; overflow-wrap: anywhere; }
+    .chip-control .inspect[aria-pressed="true"], #camp-browse-chips button[aria-pressed="true"] {
+      color: var(--on-accent); background: var(--accent);
+    }
     .permit-calendar { scroll-margin-top: var(--space-3); }
     .permit-calendar .calendar-day { display: grid; gap: 0; line-height: 1.15; }
     .permit-calendar .calendar-day small { font-size: .75rem; font-weight: 650; }
@@ -316,21 +329,30 @@
   <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
   <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-7 4 14 3-7h5"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M5 4v16m7-16v16m7-16v16M2 9h6m1 6h6m1-7h6"/></symbol>
 </svg>
 <main>
+  <div id="api-banner" class="notice" role="status" hidden><span id="api-banner-text"></span> <button id="api-banner-details" type="button">View Activity</button></div>
   <section id="explore-panel" aria-labelledby="explore-heading">
     <div class="section-intro">
-      <h2 id="explore-heading">Explore</h2>
+      <h2 id="explore-heading">Browse &amp; Track</h2>
     </div>
-    <div class="segments section-tabs" role="group" aria-label="Explore type">
+    <div class="segments section-tabs" role="group" aria-label="Browse type">
       <button type="button" data-explore-kind="campground" aria-pressed="true">Campgrounds</button>
       <button type="button" data-explore-kind="permit" aria-pressed="false">Permits</button>
     </div>
     <div id="explore-campground" class="stack">
+    <section class="panel form-section" aria-labelledby="camp-browse-heading">
+      <h3 id="camp-browse-heading">Find a campground</h3>
+      <label>Search campgrounds<input id="camp-browse-query" type="search" placeholder="Name, Recreation.gov URL, or ID"></label>
+      <div id="camp-browse-results" class="stack browse-results" aria-live="polite" hidden></div>
+      <div id="camp-browse-chips" class="chips"></div>
+    </section>
     <div class="panel radar-toolbar">
       <select id="radar-horizon" aria-label="Availability timeframe">
-        <option value="2">2 weeks</option><option value="4" selected>4 weeks</option><option value="6">6 weeks</option>
-        <option value="12">3 months</option><option value="24">6 months</option>
+        <option value="2">2 weeks</option><option value="4" selected>1 month</option><option value="6">6 weeks</option>
+        <option value="8">2 months</option><option value="12">3 months</option><option value="24">6 months</option>
       </select>
       <select id="radar-view" aria-label="Favorites calendar view">
         <option value="combined">Combined</option><option value="campgrounds">By park</option>
@@ -339,9 +361,9 @@
     </div>
     <p id="explore-error" class="notice" role="alert" hidden></p>
     <div id="radar" class="stack" aria-live="polite"></div>
-    <section class="panel alert-card" aria-label="Campground alerts">
+    <section id="camp-weekend-settings" class="panel alert-card" aria-label="Campground weekend alerts">
       <div class="alert-row">
-        <label class="option">Fri–Sat alerts <input id="favorite-alerts" type="checkbox" role="switch" disabled></label>
+        <label class="option">Favorite campgrounds <input id="favorite-alerts" type="checkbox" role="switch" disabled></label>
         <button id="camp-alert-settings" type="button" aria-controls="camp-alert-options" aria-expanded="false"><span id="camp-alert-summary"></span> · Settings</button>
       </div>
       <div id="camp-alert-options" class="alert-options" hidden>
@@ -369,9 +391,10 @@
       <section id="permit-calendar-panel" class="panel form-section permit-calendar" aria-labelledby="permit-calendar-heading" hidden>
         <div class="permit-calendar-title">
           <h3 id="permit-calendar-heading" tabindex="-1"></h3>
-          <button id="permit-group-settings" class="secondary" type="button" aria-label="Change group size"><span id="permit-calendar-group"></span> ▾</button>
+          <label>Group size<select id="permit-browse-group"></select></label>
         </div>
         <div class="calendar" aria-label="Permit availability calendar">
+          <label>Show<select id="permit-horizon"><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option></select></label>
           <div class="calendar-top">
             <button id="permit-prev-month" type="button" aria-label="Previous permit month">‹</button>
             <strong id="permit-calendar-month" aria-live="polite"></strong>
@@ -383,19 +406,19 @@
           <button id="permit-calendar-retry" type="button" class="secondary" hidden>Retry availability</button>
         </div>
         <p id="permit-calendar-selection" class="chip date-pill">Choose dates</p>
-        <div id="track-dock" class="cta-dock track-dock"><button id="track-permit-dates" class="primary" type="button" disabled>Track these dates</button></div>
+        <div id="track-dock" class="cta-dock track-dock"><button id="track-permit-dates" class="primary" type="button">Track</button></div>
         <div class="radar-actions">
           <a id="explore-permit-booking" class="book" target="_blank" rel="noopener">Recreation.gov ↗</a>
         </div>
         <p id="explore-permit-detail" class="muted"></p>
       </section>
-      <section class="panel alert-card" aria-label="Permit alerts">
+      <section id="permit-weekend-settings" class="panel alert-card" aria-label="Permit weekend alerts">
         <div class="alert-row">
-          <label class="option">Fri–Sat alerts <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
+          <label class="option">Favorite permits <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
           <button id="permit-alert-settings" type="button" aria-controls="permit-alert-options" aria-expanded="false"><span id="permit-alert-summary"></span> · Settings</button>
         </div>
         <div id="permit-alert-options" class="alert-options" hidden>
-          <p class="muted">Get a Telegram alert when a favorite permit opens on Friday or Saturday. Group size also applies to the calendar.</p>
+          <p class="muted">Get a Telegram alert when a favorite permit opens on Friday or Saturday.</p>
           <div class="dates">
             <label>Look ahead<select id="favorite-permit-weeks" disabled></select></label>
             <label>Group size<select id="favorite-permit-group" disabled></select></label>
@@ -403,14 +426,14 @@
         </div>
         <p id="permit-alert-error" class="notice" role="alert" hidden></p>
       </section>
-      <section class="panel form-section" aria-labelledby="favorite-permits-title">
+      <section id="permit-favorites" class="panel form-section" aria-labelledby="favorite-permits-title">
         <h3 id="favorite-permits-title">Favorite permits</h3>
         <p id="permit-favorites-empty" class="muted">Star a Sierra climbing permit below to save it here.</p>
         <div id="favorite-permit-chips" class="chips"></div>
         <p id="permit-favorite-error" class="notice" role="alert" hidden></p>
       </section>
-      <section id="permit-explore-picker" class="panel form-section" aria-labelledby="permit-explore-title">
-        <h3 id="permit-explore-title">Find a Sierra climbing permit</h3>
+      <details id="permit-explore-picker" class="panel form-section">
+        <summary id="permit-explore-title">Find a Sierra climbing permit</summary>
         <div class="presets" role="group" aria-label="Explore Sierra permit region">
           <button type="button" data-explore-region="" aria-pressed="true">All</button>
           <button type="button" data-explore-region="East Side" aria-pressed="false">East Side</button>
@@ -420,7 +443,7 @@
         <p id="permit-explore-status" class="muted" role="status"></p>
         <button id="permit-picker-retry" type="button" class="secondary" hidden>Retry permits</button>
         <div id="permit-explore-results" class="stack permit-choices"></div>
-      </section>
+      </details>
       </div>
     </div>
   </section>
@@ -438,7 +461,7 @@
     <div id="searches" class="stack"></div>
   </section>
   <section id="new-panel" aria-labelledby="new-heading" hidden>
-    <div class="section-intro"><h2 id="new-heading">New Search</h2></div>
+    <div class="app-header"><h2 id="new-heading" tabindex="-1">Track availability</h2><button id="cancel-track" type="button">Back to Browse</button></div>
     <form id="search-form" novalidate>
       <p id="form-error" class="notice" role="alert" tabindex="-1" hidden></p>
       <div id="search-kind" class="segments" role="group" aria-label="Search type">
@@ -542,6 +565,55 @@
     </form>
   </section>
   <p id="toast" class="toast" role="status" hidden></p>
+  <section id="activity-panel" class="stack" aria-labelledby="activity-heading" hidden>
+    <div class="app-header"><h2 id="activity-heading">Activity</h2><button id="refresh-activity" type="button">Refresh</button></div>
+    <section id="api-health" class="panel form-section" aria-labelledby="api-health-title">
+      <h3 id="api-health-title">Recreation.gov status</h3>
+      <p id="api-health-text" class="muted" role="status">Checking API status…</p>
+    </section>
+    <h3>Recent notifications</h3>
+    <p id="activity-error" class="notice" role="alert" hidden></p>
+    <div id="activity-feed" class="stack" aria-live="polite"></div>
+  </section>
+  <section id="settings-panel" class="stack" aria-labelledby="settings-heading" hidden>
+    <h2 id="settings-heading">Settings</h2>
+    <p id="settings-error" class="notice" role="alert" hidden></p>
+    <fieldset id="settings-fields" class="stack" disabled>
+      <section class="panel form-section">
+        <h3>Appearance</h3>
+        <div class="segments" role="group" aria-label="Theme">
+          <button type="button" data-theme-choice="system">System</button>
+          <button type="button" data-theme-choice="light">Light</button>
+          <button type="button" data-theme-choice="dark">Dark</button>
+        </div>
+      </section>
+      <section class="panel form-section">
+        <h3>Quiet hours</h3>
+        <label class="option">Pause scheduled checks and alerts <input id="quiet-enabled" type="checkbox" role="switch"></label>
+        <div class="dates"><label>From<select id="quiet-start"></select></label><label>Until<select id="quiet-end"></select></label></div>
+        <p class="muted">Times use Pacific time. You can still browse and check manually.</p>
+      </section>
+      <section class="panel form-section">
+        <h3>Defaults</h3>
+        <label>Permit group size<input id="default-group" type="number" min="1" max="99"></label>
+      </section>
+      <section id="weekend-settings" class="stack"><h3>Fri–Sat alerts</h3></section>
+      <section class="panel form-section">
+        <h3>Notification preferences</h3>
+        <label class="option">API throttling and block alerts in Telegram <input id="api-alerts" type="checkbox" role="switch"></label>
+        <p class="muted">Throttling (429) and blocks (403) always appear in Activity while a backoff is active.</p>
+        <label class="option">Search error alerts <input id="error-alerts" type="checkbox" role="switch"></label>
+      </section>
+      <section class="panel form-section">
+        <h3>Permit reminders</h3>
+        <label class="option">Thursday reminder for the weekend <input id="reminder-weekends" type="checkbox" role="switch"></label>
+        <p class="muted">Off by default. Sends at or after 7 a.m. Pacific, outside your quiet hours.</p>
+        <label>Plan a one-time reminder<input id="reminder-date" type="date"></label>
+        <label>Permit ID or Recreation.gov URL<input id="reminder-permit" type="text" placeholder="e.g. 445860"></label>
+        <div class="radar-actions"><button id="save-reminder" type="button">Save reminder</button><button id="clear-reminder" type="button">Clear date</button></div>
+      </section>
+    </fieldset>
+  </section>
   <dialog id="edit-dialog" class="panel" aria-labelledby="edit-title">
     <div class="sheet-heading"><h2 id="edit-title">Edit search</h2><button id="cancel-edit" type="button" class="ghost">Cancel</button></div>
   </dialog>
@@ -556,15 +628,18 @@
 </main>
 <nav class="bottom-nav" aria-label="Main navigation">
   <div class="bottom-nav-inner">
+    <button id="explore-tab" type="button" aria-controls="explore-panel new-panel" aria-pressed="true"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-compass"/></svg>Browse</button>
     <button id="list-tab" type="button" aria-controls="list-panel" aria-pressed="false"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-calendar"/></svg>Searches</button>
-    <button id="explore-tab" type="button" aria-controls="explore-panel" aria-pressed="true"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-compass"/></svg>Explore</button>
-    <button id="new-tab" type="button" aria-controls="new-panel" aria-pressed="false"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><use href="#icon-plus"/></svg>New</button>
+    <button id="activity-tab" type="button" aria-controls="activity-panel" aria-pressed="false"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-activity"/></svg>Activity</button>
+    <button id="settings-tab" type="button" aria-controls="settings-panel" aria-pressed="false"><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><use href="#icon-settings"/></svg>Settings</button>
   </div>
 </nav>
 
 <script>
   const telegram = window.Telegram?.WebApp;
   const darkPreference = window.matchMedia('(prefers-color-scheme: dark)');
+  let theme = 'system';
+  try { theme = localStorage.getItem('campbot-theme') || theme; } catch { /* Storage is optional. */ }
   function colorChannels(hex) {
     const value = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(hex.trim())?.[1];
     if (!value) return null;
@@ -604,7 +679,9 @@
   const syncTheme = () => {
     const telegramTheme = telegram?.initData && telegram.colorScheme;
     const root = document.documentElement;
-    root.dataset.theme = telegramTheme || (darkPreference.matches ? 'dark' : 'light');
+    const override = theme === 'light' || theme === 'dark';
+    root.toggleAttribute('data-theme-override', override);
+    root.dataset.theme = override ? theme : telegramTheme || (darkPreference.matches ? 'dark' : 'light');
     const style = getComputedStyle(root);
     const color = (token, fallback) => colorChannels(style.getPropertyValue(token)) || colorChannels(fallback);
     const set = (token, rgb) => root.style.setProperty(token, '#' + rgb.map((value) => value.toString(16).padStart(2, '0')).join(''));
@@ -613,13 +690,13 @@
     const page = color('--page', dark ? '#101d19' : '#f1f5f2');
     const ink = color('--ink', dark ? '#ecf5ef' : '#172d25');
     const accent = color('--accent', dark ? '#287856' : '#1b6b4f');
-    const hint = color('--tg-theme-hint-color', dark ? '#a3b8ae' : '#51685e');
+    const hint = color(override ? '--muted-default' : '--tg-theme-hint-color', dark ? '#a3b8ae' : '#51685e');
     const subtle = mixColor(card, ink, 0.05), tint = mixColor(card, accent, 0.12);
     set('--muted', readableColor(hint, card, page, subtle));
     set('--nav-muted', readableColor(hint, color('--nav-bg', dark ? '#182923' : '#ffffff')));
     set('--accent-ink', readableColor(mixColor(ink, accent, 0.4), card, page, subtle, tint));
-    set('--on-accent', readableColor(color('--tg-theme-button-text-color', '#ffffff'), accent));
-    set('--danger', readableColor(color('--tg-theme-destructive-text-color', dark ? '#ffa8ae' : '#a2333d'), card, page, subtle));
+    set('--on-accent', readableColor(override ? [255, 255, 255] : color('--tg-theme-button-text-color', '#ffffff'), accent));
+    set('--danger', readableColor(color(override ? '--danger-default' : '--tg-theme-destructive-text-color', dark ? '#ffa8ae' : '#a2333d'), card, page, subtle));
   };
   syncTheme();
   darkPreference.addEventListener?.('change', syncTheme);
@@ -644,6 +721,8 @@
   let demo = false, loaded = false, busy = false, lookupTimer, lookupVersion = 0, toastTimer, pendingDelete;
   let permitRegion = '', permitTimer, permitVersion = 0, divisionVersion = 0, selectedPermit = null;
   let favorites = [], weeks = 4, radarVersion = 0, radarView = 'combined', radarData, radarDate = '';
+  let browsePark, browseLookupTimer, browseLookupVersion = 0, radarRequest;
+  let settings, activityVersion = 0, permitBrowseSize = 2, permitRequest;
   let favoriteTimer, favoriteVersion = 0, favoriteOptions = [];
   const alertSettings = {campground: {enabled: false, weeks: 12}, permit: {enabled: false, weeks: 12, group_size: 2}};
   let favoritePermits = [], exploreKind = 'campground', exploreRegion = '', explorePermits = [];
@@ -663,8 +742,7 @@
   const parkNames = new Map(starterParks.map((park) => [park.id, park]));
   const permitNames = new Map();
   const trailheadNames = new Map();
-  const nativeMain = telegram?.initData && telegram.MainButton?.setParams && telegram.MainButton?.onClick
-    ? telegram.MainButton : null;
+  telegram?.MainButton?.hide?.();
   const nativeBack = telegram?.initData && telegram.BackButton?.onClick ? telegram.BackButton : null;
   let activeTab = 'explore', closeExploreDetails, permitDetailsOpen = false;
   let formBaseline, editBaseline, closingConfirmation = false;
@@ -685,11 +763,10 @@
       if (detail) return () => { detail.open = false; };
     }
     if (editing) return closeSearchEditor;
+    if (activeTab === 'new') return () => show('explore', true);
     if (activeTab === 'explore') {
       if (exploreKind === 'campground' && !get('favorite-picker').hidden) return () => openFavoritePicker(false);
       if (exploreKind === 'campground' && closeExploreDetails) return closeExploreDetails;
-      if (exploreKind === 'campground' && !get('camp-alert-options').hidden) return () => openAlertSettings('camp', false);
-      if (exploreKind === 'permit' && !get('permit-alert-options').hidden) return () => openAlertSettings('permit', false);
       if (exploreKind === 'permit' && permitDetailsOpen) return () => {
         permitDetailsOpen = false;
         get('permit-explore-picker').scrollIntoView({block: 'start'});
@@ -701,15 +778,8 @@
 
   function syncTelegram() {
     const tracking = !editing && activeTab === 'explore' && exploreKind === 'permit' && Boolean(permitRangeStart);
-    const saving = Boolean(editing) || activeTab === 'new';
     get('track-dock').classList.toggle('is-pinned', tracking);
     document.body.classList.toggle('track-ready', tracking);
-    if (nativeMain) nativeMain.setParams({
-      text: tracking ? 'Track these dates' : busy ? 'Saving…' : editing ? 'Save changes' : 'Save Search',
-      is_visible: saving || tracking, is_active: loaded && !busy,
-      color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
-      text_color: document.documentElement.style.getPropertyValue('--on-accent'),
-    });
     if (nativeBack) (appBackAction() ? nativeBack.show() : nativeBack.hide());
     if (!telegram?.initData || !telegram.enableClosingConfirmation || !telegram.disableClosingConfirmation) return;
     const baseline = editing ? editBaseline : formBaseline;
@@ -721,7 +791,7 @@
     }
   }
 
-  async function api(action, data, query = {}) {
+  async function api(action, data, query = {}, signal) {
     const response = await fetch('?' + new URLSearchParams({ api: action, ...query }), {
       method: data === undefined ? 'GET' : 'POST',
       headers: {
@@ -729,9 +799,11 @@
         ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
       },
       body: data === undefined ? undefined : JSON.stringify(data),
+      signal,
     });
     if (response.headers.get('X-Mini-App-Demo') === 'true') demo = true;
     const payload = await response.json();
+    if (payload.api_health) renderHealth(payload.api_health);
     if (!response.ok) throw new Error(payload.error || 'Something went wrong. Please try again.');
     return payload;
   }
@@ -778,14 +850,106 @@
   function show(tab, focus = false) {
     activeTab = tab;
     const changed = get(tab + '-panel').hidden;
-    for (const name of ['explore', 'list', 'new']) {
+    for (const name of ['explore', 'list', 'new', 'activity', 'settings']) {
       const active = tab === name;
-      get(name + '-tab').setAttribute('aria-pressed', active);
+      if (name !== 'new') get(name + '-tab').setAttribute('aria-pressed', active || name === 'explore' && tab === 'new');
       get(name + '-panel').hidden = !active;
     }
     if (changed) window.scrollTo(0, 0);
-    if (focus) get(tab + '-tab').focus({preventScroll: true});
+    if (focus) get(tab === 'new' ? 'new-heading' : tab + '-tab').focus({preventScroll: true});
+    if (tab === 'activity') refreshActivity();
     syncTelegram();
+  }
+
+  function renderHealth(health) {
+    const retry = health.retry_until ? new Date(health.retry_until * 1000).toLocaleString() : '';
+    const label = {throttled: 'Throttled (429)', blocked: 'Blocked (403)'}[health.state];
+    const message = label ? label + (retry ? ' · Retrying after ' + retry : '') : 'Healthy · No active backoff';
+    const success = health.last_ok_at ? new Date(health.last_ok_at * 1000).toLocaleString() : '';
+    get('api-health-text').textContent = message + (success ? ' · Last success ' + success : '');
+    get('api-banner').hidden = !label;
+    get('api-banner-text').textContent = label ? 'Recreation.gov: ' + label : '';
+  }
+
+  async function refreshActivity() {
+    const version = ++activityVersion;
+    const feed = get('activity-feed');
+    notice('activity-error');
+    feed.replaceChildren(skeleton('Loading notifications'));
+    try {
+      const {notifications} = await api('activity');
+      if (version !== activityVersion) return;
+      feed.replaceChildren();
+      if (!notifications.length) feed.append(element('p', 'No notifications yet. Track a place to get availability alerts.', 'muted'));
+      for (const entry of notifications) {
+        const card = element('article', undefined, 'panel form-section');
+        const date = new Date(entry.timestamp);
+        const time = element('time', date.toLocaleString(), 'muted');
+        time.dateTime = entry.timestamp;
+        card.append(element('span', {campground: 'Campground', permit: 'Permit', api: 'API status',
+          error: 'Search error', reminder: 'Reminder', archive: 'Archive'}[entry.type] || 'Notification', 'chip'),
+          element('h3', entry.title), time, element('p', entry.message.slice(0, 280), 'activity-message'));
+        if (/^https:\/\/www\.recreation\.gov\//.test(entry.url)) {
+          const link = element('a', 'Recreation.gov ↗', 'book');
+          link.href = entry.url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          card.append(link);
+        }
+        feed.append(card);
+      }
+    } catch (error) {
+      if (version !== activityVersion) return;
+      feed.replaceChildren();
+      notice('activity-error', error.message);
+    }
+  }
+
+  function renderSettings() {
+    if (!settings) return;
+    theme = settings.theme;
+    try { localStorage.setItem('campbot-theme', theme); } catch { /* Storage is optional. */ }
+    syncTheme();
+    for (const control of document.querySelectorAll('[data-theme-choice]')) {
+      control.setAttribute('aria-pressed', control.dataset.themeChoice === theme);
+    }
+    const hours = Array.from({length: 24}, (_, hour) => hour);
+    get('quiet-enabled').checked = settings.quiet_hours.enabled;
+    for (const [id, hour] of [['quiet-start', 'start_hour'], ['quiet-end', 'end_hour']]) {
+      const control = get(id);
+      selectOptions(control, hours, settings.quiet_hours[hour], ':00');
+      control.disabled = !settings.quiet_hours.enabled;
+    }
+    get('default-group').value = settings.default_group_size;
+    get('api-alerts').checked = settings.notifications.api_alerts;
+    get('error-alerts').checked = settings.notifications.error_alerts;
+    get('reminder-weekends').checked = settings.permit_reminders.weekends;
+    get('reminder-date').min = iso(Date.parse(today()) + day);
+    get('reminder-date').value = settings.permit_reminders.date || '';
+    get('reminder-permit').value = settings.permit_reminders.permit_id || '';
+  }
+
+  async function saveSettings(patch) {
+    if (!settings || busy) return;
+    const fields = get('settings-fields');
+    fields.disabled = true;
+    setBusy(true);
+    notice('settings-error');
+    try {
+      if (patch.theme) {
+        theme = patch.theme;
+        syncTheme();
+      }
+      ({settings} = await api('settings', patch));
+      if (patch.default_group_size) setPermitBrowseSize(settings.default_group_size);
+      if (!patch.theme) toast('Settings saved');
+    } catch (error) {
+      notice('settings-error', error.message);
+    } finally {
+      renderSettings();
+      fields.disabled = false;
+      setBusy(false);
+    }
   }
 
   function notice(id, text = '') {
@@ -957,7 +1121,7 @@
       const detail = archived ? 'Past trips will appear here once they’re archived.' :
         'Add a campground or permit to start watching for openings.';
       empty.append(emblem, element('h3', archived ? 'No archived searches' : 'No searches yet'), element('p', detail, 'muted'));
-      if (!archived) empty.append(button('Create a search', () => show('new', true), 'primary'));
+      if (!archived) empty.append(button('Browse & Track', () => show('explore', true), 'primary'));
       list.append(empty);
     }
     setBusy(busy);
@@ -1282,6 +1446,8 @@
       const rows = selectedDate ? result.sites.filter((site) => site.available_dates.includes(selectedDate)) : result.sites;
       heading.textContent = selectedDate ? 'Sites for ' + dateFormat.format(Date.parse(selectedDate)) : 'Available sites';
       sites.replaceChildren(heading);
+      if (radar && selectedDate) sites.append(button('Track this night',
+        () => watchPark(parkNames.get(String(result.park_id)), selectedDate)));
       if (!rows.length) {
         const count = result.days.find((night) => night.date === selectedDate)?.open_count;
         sites.append(element('p', count ? 'Open sites aren’t in the preview. See Recreation.gov for all sites.' :
@@ -1325,11 +1491,12 @@
         weekdays(grid, weekendsOnly);
         calendars.append(element('strong', monthFormat.format(stamp)), grid);
       }
-      const tile = openDayTile(stamp, night.open_count, () => {
+      const selectNight = () => {
         selectedDate = selectedDate === night.date ? '' : night.date;
         expanded = Boolean(selectedDate);
         renderSites();
-      });
+      };
+      const tile = openDayTile(stamp, night.open_count, selectNight);
       tile.style.gridColumnStart = weekendsOnly ? weekday - 4 : weekday + 1;
       tile.dataset.date = night.date;
       grid.append(tile);
@@ -1337,6 +1504,12 @@
     panel.append(calendars, availabilityLegend(), toggle, sites);
     renderSites();
     return panel;
+  }
+
+  function openTracking() {
+    get('search-kind').hidden = true;
+    get('save-label').textContent = 'Save alert';
+    show('new', true);
   }
 
   function watchPark(park, night) {
@@ -1353,7 +1526,49 @@
       for (const control of presets) control.setAttribute('aria-pressed', false);
       dateSummary();
     }
-    show('new', true);
+    openTracking();
+  }
+
+  function renderBrowseParks() {
+    const chips = get('camp-browse-chips');
+    const parks = browsePark && !favorites.some((park) => park.id === browsePark.id) ? [browsePark, ...favorites] : favorites;
+    const all = button('All favorites', () => selectBrowsePark());
+    all.setAttribute('aria-pressed', !browsePark);
+    chips.replaceChildren(...(favorites.length ? [all] : []), ...parks.map((park) => {
+      const chip = button(park.name, () => selectBrowsePark(park));
+      chip.setAttribute('aria-pressed', park.id === browsePark?.id);
+      return chip;
+    }));
+    get('radar-view').hidden = Boolean(browsePark);
+  }
+
+  function selectBrowsePark(park) {
+    browsePark = park;
+    if (park) parkNames.set(park.id, park);
+    get('camp-browse-query').value = '';
+    lookupBrowseParks();
+    renderBrowseParks();
+    refreshRadar(true);
+  }
+
+  function lookupBrowseParks() {
+    clearTimeout(browseLookupTimer);
+    const version = ++browseLookupVersion;
+    const q = get('camp-browse-query').value.trim();
+    const container = get('camp-browse-results');
+    container.hidden = !q;
+    if (!q) return;
+    container.replaceChildren(skeleton('Finding campgrounds', 1));
+    browseLookupTimer = setTimeout(async () => {
+      try {
+        const {results: parks} = await api('campgrounds', undefined, {q});
+        if (version !== browseLookupVersion) return;
+        container.replaceChildren(...parks.map((park) => button(park.name, () => selectBrowsePark(park))));
+        if (!parks.length) container.append(element('p', 'No matching campgrounds.', 'muted'));
+      } catch (error) {
+        if (version === browseLookupVersion) container.replaceChildren(element('p', error.message, 'notice'));
+      }
+    }, 200);
   }
 
   function radarRange(start, count, weekendsOnly) {
@@ -1387,23 +1602,26 @@
   }
 
   async function refreshRadar(force = false) {
-    const favoriteIds = JSON.stringify(favorites.map(({id}) => id).sort());
+    const parks = browsePark ? [browsePark] : favorites;
+    const favoriteIds = JSON.stringify([Boolean(browsePark), ...parks.map(({id}) => id).sort()]);
     if (!force && radarData?.favoriteIds === favoriteIds && weeks <= radarData.fetchedWeeks) {
       renderRadar();
       return;
     }
     const version = ++radarVersion, start = today();
+    radarRequest?.abort();
+    const request = radarRequest = new AbortController();
     const range = {
       ...radarRange(start, weeks, false),
       include_all_sites: 'true',
     };
-    const jobs = favorites.map((park) => ({park}));
+    const jobs = parks.map((park) => ({park}));
     radarData = {start, fetchedWeeks: weeks, favoriteIds, jobs, pending: Boolean(jobs.length)};
     radarDate = '';
     renderRadar();
     const fetchJob = async (job) => {
       try {
-        job.result = await api('availability', undefined, {...range, park_id: job.park.id});
+        job.result = await api('availability', undefined, {...range, park_id: job.park.id}, request.signal);
       } catch (error) {
         job.error = error.message;
       }
@@ -1426,18 +1644,18 @@
     if (!rawJobs.length) {
       const empty = element('article', undefined, 'panel empty');
       empty.append(element('h3', 'No favorite places yet'),
-        element('p', 'Add a favorite campground to start seeing open sites here.', 'muted'),
+        element('p', 'Search for any campground above or add favorites to see open sites together.', 'muted'),
         button('Add a Favorite', () => openFavoritePicker(true), 'primary'));
       radar.append(empty);
       return;
     }
     if (pending) {
-      radar.append(skeleton('Checking favorite campgrounds'));
+      radar.append(skeleton(browsePark ? 'Checking ' + browsePark.name : 'Checking favorite campgrounds'));
       return;
     }
     const range = radarRange(start, weeks, get('radar-weekends').checked);
     const jobs = rawJobs.map((job) => job.result ? {...job, result: filterRadarResult(job.result, range)} : job);
-    if (radarView === 'combined') {
+    if (!browsePark && radarView === 'combined') {
       renderCombined(radar, range, jobs);
       return;
     }
@@ -1451,8 +1669,16 @@
         : 'No openings in ' + weeks + ' weeks', 'chip');
       top.append(title, badge);
       const actions = element('div', undefined, 'radar-actions');
-      actions.append(button('Watch', () => watchPark(park)),
-        button('Remove favorite', () => updateFavorites({action: 'remove', park_id: park.id}), 'danger-text'));
+      const book = element('a', 'Recreation.gov ↗', 'book');
+      book.href = 'https://www.recreation.gov/camping/campgrounds/' + park.id;
+      book.target = '_blank';
+      book.rel = 'noopener noreferrer';
+      actions.append(button('Track', () => watchPark(park), 'primary'), book);
+      if (favorites.some(({id}) => id === park.id)) {
+        actions.append(button('Remove favorite', () => updateFavorites({action: 'remove', park_id: park.id}), 'danger-text'));
+      } else {
+        actions.append(button('Add favorite', () => updateFavorites({action: 'add_many', parks: [park]})));
+      }
       card.append(top, actions);
       if (error) card.append(element('p', error, 'muted'), button('Retry availability', () => refreshRadar(true)));
       else card.append(availabilityPanel(result, true));
@@ -1502,7 +1728,7 @@
         const top = element('div', undefined, 'site-top');
         const title = element('div');
         title.append(element('strong', park.name), element('p', quantity(count, 'open site'), 'muted'));
-        top.append(title, button('Watch', () => watchPark(park, date)));
+        top.append(title, button('Track', () => watchPark(park, date)));
         row.append(top);
         showSiteRows(row, sites, (site) => {
           const link = element('a', 'Site ' + site.site + ' ↗', 'book');
@@ -1625,6 +1851,7 @@
         selectedFavorites.delete(park.id);
       }
       renderFavoriteOptions();
+      renderBrowseParks();
       renderCampgroundSelection();
       refreshRadar();
       toast(data.action === 'add_many' ? 'Favorites added' : 'Favorite removed');
@@ -1668,7 +1895,6 @@
     if (group) selectOptions(group, groupSizes, settings.group_size);
     const prefix = group ? 'permit' : 'camp';
     get(prefix + '-alert-summary').textContent = settings.weeks + 'w' + (group ? ' · ' + settings.group_size + ' ppl' : '');
-    if (group) get('permit-calendar-group').textContent = settings.group_size + (settings.group_size === 1 ? ' person' : ' people');
   }
 
   async function updateFavoriteAlerts(type) {
@@ -1681,7 +1907,6 @@
     if (group) data.group_size = Number(group.value);
     setBusy(true);
     notice(errorId);
-    const previousGroup = alertSettings[type].group_size;
     try {
       alertSettings[type] = (await api(action, data))[key];
     } catch (error) {
@@ -1689,7 +1914,6 @@
     } finally {
       renderFavoriteAlerts(type);
       setBusy(false);
-      if (group && previousGroup !== alertSettings[type].group_size) refreshPermitCalendar();
     }
   }
 
@@ -1768,7 +1992,6 @@
         if (activeTab === 'list') render();
         permitPickerLoaded = true;
         renderExplorePermitResults();
-        if (!inspectedPermit && found.length) inspectPermit(found[0]);
         status.textContent = found.length ? 'Tap a permit to inspect it, or star it to save it.' :
           'No matching permits. Try another search or region.';
       } catch (error) {
@@ -1785,7 +2008,7 @@
 
   function openExplorePermits() {
     if (!loaded) return;
-    if (!permitPickerLoaded) lookupExplorePermits();
+    if (!favoritePermits.length && !inspectedPermit) get('permit-explore-picker').open = true;
     if (!inspectedPermit && favoritePermits.length) inspectPermit(favoritePermits[0]);
   }
 
@@ -1796,9 +2019,10 @@
       availabilityMonth = monthAt(Date.parse(today()));
     }
     inspectedPermit = permit;
+    if (scroll) get('permit-explore-picker').open = false;
     get('permit-calendar-heading').textContent = permit.name;
     get('explore-permit-detail').textContent = permitDetails(permit);
-    get('explore-permit-booking').href = 'https://www.recreation.gov/permits/' + permit.permit_id;
+    get('explore-permit-booking').href = 'https://www.recreation.gov/permits/' + permit.permit_id + '/registration';
     get('permit-calendar-panel').hidden = false;
     renderFavoritePermits();
     refreshPermitCalendar();
@@ -1813,15 +2037,16 @@
   async function refreshPermitCalendar() {
     if (!inspectedPermit) return;
     const version = ++availabilityVersion;
+    permitRequest?.abort();
+    const request = permitRequest = new AbortController();
     const {permit_id, division_id} = inspectedPermit;
-    const {group_size} = alertSettings.permit;
     const start_date = [today(), iso(availabilityMonth)].sort().at(-1);
-    const end_date = iso(monthAt(availabilityMonth, 1) - day);
+    const end_date = iso(monthAt(availabilityMonth, Number(get('permit-horizon').value)) - day);
     permitAvailability = permitAvailabilityError = undefined;
     renderPermitCalendar();
     try {
       const result = await api('permit_availability', undefined,
-        {permit_id, ...(division_id ? {division_id} : {}), start_date, end_date, group_size});
+        {permit_id, ...(division_id ? {division_id} : {}), start_date, end_date, group_size: permitBrowseSize}, request.signal);
       if (version !== availabilityVersion) return;
       permitAvailability = result;
     } catch (error) {
@@ -1849,10 +2074,11 @@
     const counts = new Map(permitAvailability?.days.map(({date, open_count}) => [date, open_count]));
     get('permit-calendar-month').textContent = monthFormat.format(availabilityMonth);
     get('permit-prev-month').disabled = availabilityMonth <= monthAt(Date.parse(current));
+    const horizon = Number(get('permit-horizon').value);
     get('permit-calendar-status').textContent = permitAvailabilityError || (permitAvailability
       ? (permitAvailability.total_open_days ? quantity(permitAvailability.total_open_days, 'open date') :
-          'No openings this month for this group size.')
-      : '');
+          'No openings in this range for this group size.')
+      : 'Checking availability…');
     grid.classList.toggle('is-loading', !permitAvailability && !permitAvailabilityError);
     grid.setAttribute('aria-busy', !permitAvailability && !permitAvailabilityError);
     get('permit-calendar-retry').hidden = !permitAvailabilityError;
@@ -1860,37 +2086,54 @@
       permitRangeStart === permitRangeEnd
         ? dateFormat.format(Date.parse(permitRangeStart)) + (permitPickingEnd ? ' · Pick an end date or track one day' : '')
         : dateFormat.format(Date.parse(permitRangeStart)) + ' – ' + dateFormat.format(Date.parse(permitRangeEnd));
-    get('track-permit-dates').disabled = !permitRangeStart;
-    weekdays(grid);
-    for (let stamp = firstCalendarDay(availabilityMonth, current); stamp < monthAt(availabilityMonth, 1); stamp += day) {
-      const value = iso(stamp), count = counts.get(value);
-      const interior = value > permitRangeStart && value < permitRangeEnd;
-      const dayButton = button(undefined, () => pickPermitDate(value),
-        ['calendar-day', count > 0 && 'open-quota', interior && 'in-range'].filter(Boolean).join(' '));
-      dayButton.append(element('span', String(new Date(stamp).getUTCDate())));
-      dayButton.append(element('small', count ?? '–', count > 0 ? 'open-count' : ''));
-      dayButton.dataset.date = value;
-      dayButton.style.gridColumnStart = new Date(stamp).getUTCDay() + 1;
-      dayButton.disabled = value < current;
-      dayButton.setAttribute('aria-pressed', value === permitRangeStart || value === permitRangeEnd);
-      dayButton.setAttribute('aria-label', dateWithYear.format(stamp) +
-        (count === undefined ? ', availability unknown' : ', ' + quantity(count, 'matching trailhead')));
-      grid.append(dayButton);
+    get('track-permit-dates').textContent = permitRangeStart ? 'Track these dates' : 'Track';
+    grid.replaceChildren();
+    for (let offset = 0; offset < horizon; offset++) {
+      const month = monthAt(availabilityMonth, offset);
+      if (horizon > 1) {
+        const heading = element('strong', monthFormat.format(month));
+        heading.style.gridColumn = '1 / -1';
+        grid.append(heading);
+      }
+      for (const label of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) grid.append(element('span', label, 'weekday'));
+      for (let stamp = firstCalendarDay(month, current); stamp < monthAt(month, 1); stamp += day) {
+        const value = iso(stamp), count = counts.get(value);
+        const interior = value > permitRangeStart && value < permitRangeEnd;
+        const dayButton = button(undefined, () => pickPermitDate(value),
+          ['calendar-day', count > 0 && 'open-quota', interior && 'in-range'].filter(Boolean).join(' '));
+        dayButton.append(element('span', String(new Date(stamp).getUTCDate())));
+        dayButton.append(element('small', count ?? '–', count > 0 ? 'open-count' : ''));
+        dayButton.dataset.date = value;
+        dayButton.style.gridColumnStart = new Date(stamp).getUTCDay() + 1;
+        dayButton.disabled = value < current;
+        dayButton.setAttribute('aria-pressed', value === permitRangeStart || value === permitRangeEnd);
+        dayButton.setAttribute('aria-label', dateWithYear.format(stamp) +
+          (count === undefined ? ', availability unknown' : ', ' + quantity(count, 'matching trailhead')));
+        grid.append(dayButton);
+      }
     }
     syncTelegram();
   }
 
   function trackPermitDates() {
-    if (!inspectedPermit || !permitRangeStart) return;
+    if (!inspectedPermit) return;
     resetSearchForm();
     setKind('permit');
     selectPermit(inspectedPermit, undefined, false);
-    get('group-size').value = alertSettings.permit.group_size;
-    start.value = permitRangeStart;
-    end.value = permitRangeEnd;
-    calendarMonth = monthAt(Date.parse(permitRangeStart));
+    get('group-size').value = permitBrowseSize;
+    if (permitRangeStart) {
+      start.value = permitRangeStart;
+      end.value = permitRangeEnd;
+      calendarMonth = monthAt(Date.parse(permitRangeStart));
+    }
     dateSummary();
-    show('new', true);
+    openTracking();
+  }
+
+  function setPermitBrowseSize(size) {
+    permitBrowseSize = size;
+    selectOptions(get('permit-browse-group'), Array.from({length: 99}, (_, index) => index + 1), size);
+    refreshPermitCalendar();
   }
 
   function nightSummary(clamp = false) {
@@ -2140,7 +2383,7 @@
     get('campground-options').open = previous.options;
     previous.preset?.setAttribute('aria-pressed', true);
     get('search-kind').hidden = false;
-    get('save-label').textContent = 'Save Search';
+    get('save-label').textContent = 'Save alert';
     dateSummary();
     renderCampgroundSelection();
     formBaseline = previous.baseline;
@@ -2233,8 +2476,34 @@
     render();
   });
   get('list-tab').addEventListener('click', () => show('list'));
-  get('new-tab').addEventListener('click', () => show('new'));
+  get('cancel-track').addEventListener('click', () => show('explore', true));
   get('explore-tab').addEventListener('click', () => show('explore'));
+  get('activity-tab').addEventListener('click', () => show('activity'));
+  get('settings-tab').addEventListener('click', () => show('settings'));
+  get('api-banner-details').addEventListener('click', () => show('activity', true));
+  get('refresh-activity').addEventListener('click', refreshActivity);
+  get('camp-browse-query').addEventListener('input', lookupBrowseParks);
+  get('permit-calendar-panel').before(get('permit-favorites'), get('permit-explore-picker'));
+  get('weekend-settings').append(get('camp-weekend-settings'), get('permit-weekend-settings'));
+  for (const control of document.querySelectorAll('[data-theme-choice]')) {
+    control.addEventListener('click', () => saveSettings({theme: control.dataset.themeChoice}));
+  }
+  for (const [id, section, key] of [
+    ['quiet-enabled', 'quiet_hours', 'enabled'], ['quiet-start', 'quiet_hours', 'start_hour'],
+    ['quiet-end', 'quiet_hours', 'end_hour'], ['api-alerts', 'notifications', 'api_alerts'],
+    ['error-alerts', 'notifications', 'error_alerts'], ['reminder-weekends', 'permit_reminders', 'weekends'],
+  ]) {
+    get(id).addEventListener('change', ({target}) => saveSettings({
+      [section]: {[key]: target.type === 'checkbox' ? target.checked : Number(target.value)},
+    }));
+  }
+  get('default-group').addEventListener('change', ({target}) => saveSettings({default_group_size: Number(target.value)}));
+  get('save-reminder').addEventListener('click', () => {
+    const date = get('reminder-date').value;
+    if (!date) return notice('settings-error', 'Choose a future reminder date.');
+    saveSettings({permit_reminders: {date, permit_id: get('reminder-permit').value.trim()}});
+  });
+  get('clear-reminder').addEventListener('click', () => saveSettings({permit_reminders: {date: null, permit_id: null}}));
   get('favorite-add').addEventListener('click', () => openFavoritePicker(get('favorite-picker').hidden));
   get('favorite-query').addEventListener('input', lookupFavorite);
   get('favorite-submit').addEventListener('click', () =>
@@ -2267,12 +2536,16 @@
     });
   }
   get('explore-permit-query').addEventListener('input', lookupExplorePermits);
+  get('permit-explore-picker').addEventListener('toggle', ({target}) => {
+    if (target.open && !permitPickerLoaded) lookupExplorePermits();
+  });
   get('permit-picker-retry').addEventListener('click', lookupExplorePermits);
   get('track-permit-dates').addEventListener('click', trackPermitDates);
   get('permit-calendar-retry').addEventListener('click', refreshPermitCalendar);
-  get('permit-group-settings').addEventListener('click', () => {
-    openAlertSettings('permit', true);
-    get('favorite-permit-group').focus();
+  get('permit-horizon').addEventListener('change', refreshPermitCalendar);
+  get('permit-browse-group').addEventListener('change', ({target}) => {
+    permitBrowseSize = Number(target.value);
+    refreshPermitCalendar();
   });
   for (const [id, offset] of [['permit-prev-month', -1], ['permit-next-month', 1]]) {
     get(id).addEventListener('click', () => {
@@ -2363,7 +2636,7 @@
     notice('form-error');
     setBusy(true);
     const originalName = editing?.name;
-    const label = editing ? 'Save changes' : 'Save Search';
+    const label = editing ? 'Save changes' : 'Save alert';
     loading(save, 'save-label', 'Saving…', true);
     try {
       const payload = searchPayload();
@@ -2387,7 +2660,7 @@
       message.focus({preventScroll: true});
       message.scrollIntoView({block: 'start'});
     } finally {
-      loading(save, 'save-label', editing ? label : 'Save Search', false);
+      loading(save, 'save-label', originalName ? 'Save changes' : label, false);
       setBusy(false);
     }
   });
@@ -2398,6 +2671,12 @@
     archives = response.archived_searches || [];
     favorites = response.favorites || [];
     favoritePermits = response.favorite_permits || [];
+    if (!settings || settings.default_group_size !== response.settings.default_group_size) {
+      setPermitBrowseSize(response.settings.default_group_size);
+    }
+    settings = response.settings;
+    renderSettings();
+    get('settings-fields').disabled = false;
     for (const park of favorites) parkNames.set(park.id, park);
     rememberPermits(favoritePermits);
     alertSettings.campground = response.favorite_weekend_alerts || alertSettings.campground;
@@ -2407,6 +2686,7 @@
     get('permit-initial-state').replaceChildren();
     get('permit-explore-content').hidden = false;
     renderFavoritePermits();
+    renderBrowseParks();
     renderCampgroundSelection();
     loaded = true;
     if (exploreKind === 'permit') openExplorePermits();
@@ -2439,12 +2719,6 @@
       setBusy(false);
     }
   }
-  document.body.classList.toggle('has-native-cta', Boolean(nativeMain));
-  nativeMain?.onClick?.(() => {
-    if (busy || !loaded) return;
-    if (editing || activeTab === 'new') form.requestSubmit();
-    else if (activeTab === 'explore' && exploreKind === 'permit') trackPermitDates();
-  });
   nativeBack?.onClick(() => {
     if (busy) return;
     appBackAction()?.();
