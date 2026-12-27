@@ -136,6 +136,32 @@ secret. Don't save a real secret in the sample files.
 
 If you get responses, congratulations! Your bot is working. 🎉
 
+## Permit release reminders
+
+In a private chat, use `/reminders on` to opt in, `/reminders off` to opt out, or
+`/reminders` to see your status and favorite permit IDs. Use
+`/reminders favorite <permit ID or URL>` and `/reminders unfavorite <permit ID or URL>`
+to manage favorites. These are separate from campground favorites.
+
+At 6:55 a.m. Pacific, the bot sends one message per matching permit with the
+entry dates and a Recreation.gov registration link for the 7:00 a.m. release.
+For the six-month window, it matches dates newly inside the rolling horizon
+since yesterday (calendar months, clamped to the last valid day). For the
+walk-up window, it matches the date 14 days out. Watched permit searches must
+be enabled and include the entry date (with Friday/Saturday respected for
+weekend-only searches). Undated favorite permits match both windows without
+a date filter, so they can generate reminders daily. These are calendar
+reminders, not live inventory checks or guarantees of availability.
+
+The Telegram deployment provisions an EventBridge rule for 13:55 and 14:55 UTC;
+the handler accepts only the 6:55 a.m. Pacific occurrence and skips deliveries
+at or after 7:00 a.m. The deploy identity needs `events:PutRule`,
+`events:PutTargets`, `lambda:AddPermission` and `lambda:GetFunctionConfiguration`
+in addition to the usual update permission. The bot uses its existing S3
+`s3:PutObject` access under `users/` to atomically claim each Pacific date,
+Telegram user and permit before sending. Failed or ambiguous Telegram sends
+retain the claim to prevent duplicate messages.
+
 ## 🔧 IAM Permissions
 
 Your Lambda execution role needs these permissions:
