@@ -9,6 +9,7 @@ import pytest
 from botocore.stub import ANY, Stubber
 
 import access_control
+import campsite_handler
 import mini_app
 import telegram_handler
 from tests.test_mini_app import NOW, TOKEN, signed_data
@@ -230,6 +231,41 @@ def test_invite_from_removed_admin_is_not_redeemable(app, monkeypatch):
     assert webhook(f"/start ref_{code}") == 200
     assert send.call_args.args[:2] == (FRIEND["id"], access_control.INVALID_INVITE)
     assert state["invites"][code]["used_by"] is None
+
+
+@pytest.mark.parametrize("reminders_only", [False, True])
+def test_scheduled_checker_skips_revoked_configs_until_reinvite(app, monkeypatch, reminders_only):
+    request, webhook, _, _, state, _ = app
+    code, _ = create_invite(request)
+    assert webhook(f"/start ref_{code}") == 200
+    assert request("admin_revoke", {"user_id": FRIEND["id"]})[0] == 200
+    assert str(FRIEND["id"]) in state["revoked_users"]
+
+    client = Mock()
+    client.list_objects_v2.return_value = {"Contents": [
+        {"Key": f"users/telegram_{user['id']}.json"} for user in (ADMIN, FRIEND)
+    ]}
+    client.get_object.side_effect = lambda **_: {"Body": io.BytesIO(json.dumps(state).encode())}
+    monkeypatch.setattr(campsite_handler.boto3, "client", lambda _: client)
+    config = Mock(side_effect=lambda *_: {"searches": [{"enabled": True}], "permit_release_reminders": True})
+    monkeypatch.setattr(campsite_handler, "load_user_config", config)
+
+    def loaded_ids():
+        return [item["_user_id"] for item in campsite_handler.get_all_user_configs(
+            BUCKET, reminders_only=reminders_only,
+        )]
+
+    assert loaded_ids() == [str(ADMIN["id"])]
+    client.get_object.assert_called_once_with(Bucket=BUCKET, Key=access_control.ACCESS_KEY)
+    config.assert_called_once_with(BUCKET, str(ADMIN["id"]))
+
+    code, _ = create_invite(request)
+    assert webhook(f"/start ref_{code}") == 200
+    assert str(FRIEND["id"]) not in state["revoked_users"]
+    assert loaded_ids() == [str(ADMIN["id"]), str(FRIEND["id"])]
+
+    client.get_object.side_effect = OSError("unavailable")
+    assert loaded_ids() == [str(ADMIN["id"]), str(FRIEND["id"])]
 
 
 def test_search_cap_shared_between_telegram_and_mini_app(app):

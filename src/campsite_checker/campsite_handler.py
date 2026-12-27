@@ -91,10 +91,19 @@ def get_all_user_configs(bucket_name, *, reminders_only=False):
         
         if 'Contents' not in response:
             return []
+
+        try:
+            state = s3.get_object(Bucket=bucket_name, Key="access/state.json")
+            revoked_users = set(json.loads(state["Body"].read()).get("revoked_users", ()))
+        except Exception as error:
+            LOG.debug("Could not read Telegram revocations: %s", type(error).__name__)
+            revoked_users = set()
         
         for obj in response['Contents']:
             if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
+                if user_id in revoked_users:
+                    continue
                 config = load_user_config(bucket_name, user_id)
                 if not config:
                     continue

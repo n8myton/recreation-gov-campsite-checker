@@ -117,10 +117,12 @@ def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expe
 
     assert result["statusCode"] == 200
     assert json.loads(result["body"])["total_searches"] == 2
-    assert s3.get_object.call_count == 1 + expected_puts
+    assert s3.get_object.call_count == 2 + expected_puts
+    revocations, *config_reads = s3.get_object.call_args_list
+    assert revocations.kwargs == {"Bucket": "test-bucket", "Key": "access/state.json"}
     assert all(
         call.kwargs == {"Bucket": "test-bucket", "Key": "users/telegram_1.json"}
-        for call in s3.get_object.call_args_list
+        for call in config_reads
     )
     assert s3.put_object.call_count == expected_puts
     if expected_puts:
@@ -178,7 +180,7 @@ def test_scheduled_state_merge_preserves_concurrent_edits(monkeypatch, config_de
     result = campsite_handler.lambda_handler({}, None)
 
     assert result["statusCode"] == 200
-    assert s3.get_object.call_count == 2
+    assert s3.get_object.call_count == 3
     if config_deleted:
         s3.put_object.assert_not_called()
     else:

@@ -154,7 +154,7 @@ def test_scheduled_handler_saves_archive_and_changed_mixed_state_together(runtim
     assert response["statusCode"] == 200
     assert json.loads(response["body"])["archived_searches"] == 1
     park.assert_called_once()
-    assert s3.get_object.call_count == 2
+    assert s3.get_object.call_count == 3
     s3.put_object.assert_called_once()
     saved = json.loads(s3.put_object.call_args.kwargs["Body"])
     active, = saved["searches"]

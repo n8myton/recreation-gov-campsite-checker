@@ -101,7 +101,9 @@ The Telegram Lambda needs read/write access to `access/state.json` and
 permission to list that exact prefix for first-time setup. Apply the updated
 [`telegram-bot-iam-policy.json`](telegram-bot-iam-policy.json) with your bucket
 name. Existing user configurations do not grant access on their own: keep the
-owner ID configured and invite non-admin users. Optionally set
+owner ID configured and invite non-admin users. Also grant the scheduled
+`campbot` Lambda `s3:GetObject` on `access/state.json` so it can skip revoked
+users independently of their saved alert settings. Optionally set
 `TELEGRAM_BOT_USERNAME` to the bot's username to avoid the Telegram lookup when
 generating invite links.
 

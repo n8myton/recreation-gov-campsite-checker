@@ -150,6 +150,7 @@ def redeem_invite(bucket_name, code, telegram_user, *, load_state_fn=load_access
         }
         invite.update(used_by=user_id, used_by_name=display_name(user), used_at=now)
         state["users"][str(user_id)] = user
+        state.get("revoked_users", {}).pop(str(user_id), None)
         return user, invite
 
     return _change_state(bucket_name, load_state_fn, save_state_fn, change)
@@ -177,6 +178,7 @@ def revoke_user(bucket_name, target_user_id, *, load_state_fn=load_access_state,
             if not save_config_fn(bucket_name, target_user_id, updated):
                 raise RuntimeError("Couldn't disable the user's alerts.")
         del state["users"][user_key]
+        state.setdefault("revoked_users", {})[user_key] = True
         state["invites"] = {
             code: invite for code, invite in state["invites"].items()
             if str(invite["created_by"]) != user_key or invite["used_by"] is not None
