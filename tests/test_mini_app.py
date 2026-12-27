@@ -108,9 +108,12 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert '<option value="campgrounds">' in html["body"]
     assert 'id="radar-horizon"' in html["body"]
     assert '<option value="24">6 months' in html["body"]
-    assert 'id="favorite-submit"' in html["body"]
-    assert 'id="favorite-done"' in html["body"]
+    assert 'id="camp-browse-results"' in html["body"]
+    assert 'id="favorite-add"' not in html["body"]
+    assert 'id="permit-next-month"' not in html["body"]
     assert "Fri–Sat alerts" in html["body"]
+    assert "Fri–Sat Telegram alerts" in html["body"]
+    assert "Filter calendar:<br>Fri–Sat" in html["body"]
     for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
                    'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
                    'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
@@ -315,6 +318,7 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
       const iso = (time) => new Date(time).toISOString().slice(0, 10);
       const favorites = [{id: '1'}], calls = [];
       let radarData, radarVersion = 0, radarDate = '', radarView = 'combined', loaded = true, weeks = 4;
+      let browsePark, radarRequest;
       let display, simulateError = false;
       const checkbox = {checked: false, addEventListener: (_type, handle) => checkbox.change = handle};
       const horizon = {addEventListener: (_type, handle) => horizon.change = handle};
@@ -379,6 +383,52 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
     """
     completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
     assert completed.returncode == 0, completed.stderr
+
+
+def test_activity_is_scoped_to_authenticated_user_and_shows_health(app):
+    request, *_ = app
+    health = {"state": "throttled", "status": 429, "retry_until": NOW + 300}
+    entry = {"type": "permit", "title": "Permit opened", "message": "Open", "timestamp": "2026-01-01T00:00:00Z"}
+    load = Mock(return_value=[entry])
+    options = {"load_notifications_fn": load, "get_api_health_fn": Mock(return_value=health)}
+    assert request(path="/prod/api/activity", auth=False, endpoint_options=options)["statusCode"] == 401
+    load.assert_not_called()
+    response = request(path="/prod/api/activity", endpoint_options=options)
+    assert json.loads(response["body"]) == {"notifications": [entry], "api_health": health}
+    load.assert_called_once_with("bucket", USER["id"])
+    load.return_value = []
+    assert json.loads(request(action="activity", endpoint_options=options)["body"])["notifications"] == []
+    assert json.loads(request(action="searches", endpoint_options=options)["body"])["api_health"] == health
+    load.side_effect = OSError
+    assert request(action="activity", endpoint_options=options)["statusCode"] == 502
+
+
+def test_settings_defaults_and_partial_updates(app):
+    request, _, save, _, storage = app
+    assert json.loads(request(action="searches")["body"])["settings"] == mini_app.SETTINGS_DEFAULTS
+    response = request("POST", "settings", {
+        "theme": "dark", "quiet_hours": {"enabled": False}, "default_group_size": 4,
+        "notifications": {"api_alerts": False},
+    })
+    settings = json.loads(response["body"])["settings"]
+    assert response["statusCode"] == 200
+    assert settings == {"theme": "dark", "quiet_hours": {"enabled": False, "start_hour": 23, "end_hour": 6},
+                        "default_group_size": 4, "notifications": {"api_alerts": False, "error_alerts": True}}
+    assert storage["settings"] == settings and storage["searches"] == []
+    save.return_value = False
+    save.side_effect = None
+    assert request("POST", "settings", {"theme": "system"})["statusCode"] == 500
+
+
+@pytest.mark.parametrize("patch", [
+    {"theme": "blue"}, {"default_group_size": True}, {"default_group_size": 0},
+    {"quiet_hours": {"start_hour": 24}}, {"quiet_hours": "off"},
+    {"notifications": {"error_alerts": 1}}, {"wrong": True},
+])
+def test_settings_reject_invalid_updates(app, patch):
+    request, _, save, *_ = app
+    assert request("POST", "settings", patch)["statusCode"] == 400
+    save.assert_not_called()
 
 
 def test_campground_lookup_filters_and_formats_results(app, monkeypatch):
@@ -521,6 +571,7 @@ def test_search_lifecycle(app, valid_search):
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
+        "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
     }
     load.assert_called_once_with("bucket", USER["id"])
 
@@ -553,6 +604,88 @@ def test_search_lifecycle(app, valid_search):
     assert storage["searches"] == []
 
 
+def test_permit_reminder_settings_and_target_lifecycle(app):
+    request, _, save, _, storage = app
+    storage["favorite_permits"] = [
+        {"id": "876543:52", "permit_id": "876543", "division_id": "52",
+         "name": "Favorite trailhead", "permit_name": "Favorite Wilderness"},
+    ]
+    state = json.loads(request(action="permit_reminders")["body"])
+    assert state["enabled"] is False
+    assert state["weekend_drops"] is True
+    assert state["targets"] == []
+    assert state["min_entry_date"] == "2026-01-02"
+    names = {permit["permit_id"]: permit["name"] for permit in state["permits"]}
+    assert names["876543"] == "Favorite Wilderness"
+    assert names["445859"] == "Yosemite National Park Wilderness Permits"
+    assert "233260" not in names and names["445860"] == "Mt. Whitney"
+    save.assert_not_called()
+
+    def change(**data):
+        response = request("POST", "permit_reminders", data)
+        assert response["statusCode"] == 200, response
+        return json.loads(response["body"])
+
+    assert change(action="settings", enabled=True)["enabled"] is True
+    assert change(action="settings", weekend_drops=False)["weekend_drops"] is False
+    assert storage["permit_release_reminders"] is True
+    assert storage["permit_reminder_weekend_drops"] is False
+    storage["permit_target_reminders"] = [{"permit_id": "445859", "entry_date": "2025-12-31"}]
+    add = {"action": "add", "permit_id": "876543", "entry_date": "2026-07-17"}
+    target = {"permit_id": "876543", "entry_date": "2026-07-17", "permit_name": "Favorite Wilderness"}
+    assert change(**add)["targets"] == [target]
+    assert storage["permit_target_reminders"] == [target]
+    assert change(**add)["targets"] == [target]
+    storage["favorite_permits"] = []
+    assert change(**{**add, "action": "remove"})["targets"] == []
+    assert storage["permit_target_reminders"] == []
+
+
+@pytest.mark.parametrize("data", [
+    {"action": "settings", "enabled": "on"},
+    {"action": "settings", "weekend_drops": 1},
+    {"action": "add", "permit_id": "445859", "entry_date": "2026-01-01"},
+    {"action": "add", "permit_id": "445859", "entry_date": "2026-2-30"},
+    {"action": "add", "permit_id": "123456", "entry_date": "2026-07-17"},
+    {"action": "remove", "permit_id": "445859"},
+    {"action": "unknown"},
+])
+def test_permit_reminders_reject_invalid_updates(app, data):
+    request, _, save, *_ = app
+    assert request("POST", "permit_reminders", data)["statusCode"] == 400
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize(("today", "hour", "permit_id", "entry", "expected"), [
+    (date(2026, 1, 1), 12, "445859", "2026-01-04", 400),
+    (date(2026, 1, 1), 12, "445859", "2026-01-08", 400),
+    (date(2026, 1, 1), 6, "445859", "2026-01-08", 200),
+    (date(2026, 6, 25), 12, "233262", "2026-07-15", 200),
+    (date(2026, 6, 25), 12, "445856", "2026-06-27", 400),
+    (date(2026, 1, 1), 12, "233262", "2026-04-30", 400),
+    (date(2026, 2, 28), 12, "445857", "2026-08-31", 200),
+    (date(2026, 3, 1), 12, "445857", "2026-08-31", 400),
+    (date(2026, 4, 23), 12, "445860", "2026-07-15", 400),
+    (date(2026, 4, 21), 12, "445860", "2026-07-15", 200),
+])
+def test_target_date_requires_upcoming_release(app, monkeypatch, today, hour, permit_id, entry, expected):
+    request, _, save, _, storage = app
+    now = datetime(today.year, today.month, today.day, hour, tzinfo=mini_app.recgov.PACIFIC)
+    monkeypatch.setattr(mini_app.recgov, "now", lambda: now)
+
+    response = request("POST", "permit_reminders", {"action": "add", "permit_id": permit_id, "entry_date": entry})
+
+    assert response["statusCode"] == expected
+    if expected == 400:
+        assert json.loads(response["body"])["error"] == (
+            "No upcoming release window for this permit and entry date. Choose another date."
+        )
+        save.assert_not_called()
+    else:
+        assert storage["permit_target_reminders"][0]["entry_date"] == entry
+        save.assert_called_once()
+
+
 def test_searches_includes_archived_searches(app):
     request, _, _, _, storage = app
     archived = {"name": "Past trip", "enabled": False, "archived_at": "2025-05-10T00:00:00"}
@@ -562,6 +695,7 @@ def test_searches_includes_archived_searches(app):
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
+        "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
     }
 
 
@@ -1146,6 +1280,7 @@ def test_invalid_create_requests(app, valid_search, key, value):
     ("GET", "permits"), ("GET", "permit_divisions"),
     ("POST", "update"), ("GET", "permit_availability"),
     ("POST", "favorite_permits"), ("POST", "favorite_permit_alerts"),
+    ("GET", "permit_reminders"), ("POST", "permit_reminders"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app

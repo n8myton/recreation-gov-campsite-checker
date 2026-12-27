@@ -16,6 +16,10 @@ from urllib.request import Request, urlopen
 
 import recgov
 from clients.recreation_client import RecreationClient, RecreationRequestError
+from notification_history import load_notifications
+from permit_reminders import (
+    DISPLAY_NAMES, TARGET_REMINDERS, WEEKEND_DROPS, has_upcoming_release, reminder_permit_id, upcoming_targets,
+)
 from sierra_permits import fetch_permit_divisions, parse_permit_input, search_permits
 
 
@@ -23,6 +27,12 @@ RECREATION_URL = "https://www.recreation.gov"
 AVAILABILITY_ERROR = "Couldn't load live availability from Recreation.gov. Try again shortly."
 CAMP_ALERT_DEFAULTS = {"enabled": False, "weeks": 12}
 PERMIT_ALERT_DEFAULTS = {**CAMP_ALERT_DEFAULTS, "group_size": 2}
+SETTINGS_DEFAULTS = {
+    "theme": "system",
+    "quiet_hours": {"enabled": True, "start_hour": recgov.QUIET_START_HOUR, "end_hour": recgov.QUIET_END_HOUR},
+    "default_group_size": 2,
+    "notifications": {"api_alerts": True, "error_alerts": True},
+}
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -369,6 +379,64 @@ def change_favorite_permit_alerts(alerts, data):
     return updated
 
 
+def permit_reminder_state(config, today):
+    options = {}
+    for favorite in config.get("favorite_permits", []):
+        permit_id = reminder_permit_id(favorite["permit_id"])
+        options[permit_id] = favorite.get("permit_name") or DISPLAY_NAMES.get(permit_id) or favorite["name"]
+    for permit_id, name in DISPLAY_NAMES.items():
+        options.setdefault(reminder_permit_id(permit_id), name)
+    return {
+        "enabled": config.get("permit_release_reminders", False),
+        "weekend_drops": config.get(WEEKEND_DROPS, True),
+        "targets": sorted(upcoming_targets(config, today), key=lambda target: target["entry_date"]),
+        "permits": [{"permit_id": permit_id, "name": name} for permit_id, name in options.items()],
+        "min_entry_date": (today + timedelta(days=1)).isoformat(),
+    }
+
+
+def change_permit_reminders(config, data, now):
+    today = now.date()
+    action = data.get("action")
+    state = permit_reminder_state(config, today)
+    targets = state["targets"]
+    updated = {**config, TARGET_REMINDERS: targets}
+    if action == "settings":
+        for field, key in (("enabled", "permit_release_reminders"), ("weekend_drops", WEEKEND_DROPS)):
+            if field in data:
+                if not isinstance(data[field], bool):
+                    raise ValueError("Reminder switches must be on or off.")
+                updated[key] = data[field]
+        return updated
+    if action not in ("add", "remove"):
+        raise ValueError("Choose settings, add, or remove.")
+
+    permit_id = reminder_permit_id(data.get("permit_id"))
+    entry_date = data.get("entry_date")
+    try:
+        entry = date.fromisoformat(entry_date)
+        if entry.isoformat() != entry_date:
+            raise ValueError()
+    except (TypeError, ValueError) as error:
+        raise ValueError("Enter a valid entry date.") from error
+    existing = [target for target in targets
+                if target["permit_id"] == permit_id and target["entry_date"] == entry_date]
+    if action == "remove":
+        updated[TARGET_REMINDERS] = [target for target in targets if target not in existing]
+        return updated
+
+    names = {permit["permit_id"]: permit["name"] for permit in state["permits"]}
+    if permit_id not in names:
+        raise ValueError("Select a favorite or Sierra permit.")
+    if entry <= today:
+        raise ValueError("Choose a future entry date.")
+    if not has_upcoming_release(permit_id, entry, now):
+        raise ValueError("No upcoming release window for this permit and entry date. Choose another date.")
+    if not existing:
+        targets.append({"permit_id": permit_id, "permit_name": names[permit_id], "entry_date": entry_date})
+    return updated
+
+
 def check_searches(searches, name, fetch_available):
     jobs = []
     for search in searches:
@@ -557,11 +625,46 @@ def updated_search(existing, data, name):
     return {**existing, **validated}
 
 
+def user_settings(config):
+    persisted = config.get("settings", {})
+    return {key: {**default, **persisted.get(key, {})} if isinstance(default, dict)
+            else persisted.get(key, default) for key, default in SETTINGS_DEFAULTS.items()}
+
+
+def change_settings(settings, data):
+    if data.keys() - SETTINGS_DEFAULTS.keys():
+        raise ValueError("Unknown setting.")
+    updated = {**settings}
+    for key in ("quiet_hours", "notifications"):
+        if key in data:
+            fields = data[key]
+            if not isinstance(fields, dict) or fields.keys() - SETTINGS_DEFAULTS[key].keys():
+                raise ValueError("Invalid " + key.replace("_", " ") + " settings.")
+            updated[key] = {**settings[key], **fields}
+    for key in ("theme", "default_group_size"):
+        if key in data:
+            updated[key] = data[key]
+    if updated["theme"] not in ("system", "light", "dark"):
+        raise ValueError("Choose System, Light, or Dark.")
+    size = updated["default_group_size"]
+    if type(size) is not int or not 1 <= size <= 99:
+        raise ValueError("Default group size must be between 1 and 99.")
+    quiet = updated["quiet_hours"]
+    if type(quiet["enabled"]) is not bool or any(
+        type(quiet[key]) is not int or not 0 <= quiet[key] <= 23 for key in ("start_hour", "end_hour")
+    ):
+        raise ValueError("Quiet hours must use whole hours from 0 to 23.")
+    if any(type(value) is not bool for value in updated["notifications"].values()):
+        raise ValueError("Notification preferences must be on or off.")
+    return updated
+
+
 def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                             save_config_fn=None, manual_check_fn=None, *,
                             fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds,
                             find_permits=search_permits, find_permit_divisions=fetch_permit_divisions,
-                            fetch_permit_available=fetch_permit_availability_calendar):
+                            fetch_permit_available=fetch_permit_availability_calendar,
+                            load_notifications_fn=load_notifications, get_api_health_fn=recgov.get_api_health):
     method, action, query = mini_app_route(event)
     if method == "OPTIONS":
         return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
@@ -582,12 +685,15 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "favorite_alerts": ("POST",),
         "favorite_permits": ("POST",),
         "favorite_permit_alerts": ("POST",),
+        "permit_reminders": ("GET", "POST"),
         "searches": ("GET", "POST"),
         "update": ("POST",),
         "toggle": ("POST",),
         "toggle_mixed_sites": ("POST",),
         "delete": ("POST",),
         "check": ("POST",),
+        "activity": ("GET",),
+        "settings": ("POST",),
     }
     if action not in allowed_methods:
         return json_response(404, {"error": "Unknown search manager endpoint."})
@@ -608,11 +714,21 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if str(user_id) not in allowed_user_ids:
         return json_response(403, {"error": "Unauthorized Telegram user"})
 
+    if action == "activity":
+        try:
+            return json_response(200, {
+                "notifications": load_notifications_fn(bucket_name, user_id), "api_health": get_api_health_fn(),
+            })
+        except Exception as error:
+            recgov.LOG.warning("Could not load Mini App activity: %s", type(error).__name__)
+            return json_response(502, {"error": "Couldn't load recent activity. Try again shortly."})
+
     if action == "campgrounds":
         try:
             return json_response(200, {"results": find_campgrounds(query.get("q") or "")})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
+            return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly.",
+                                       "api_health": get_api_health_fn()})
 
     if action in ("permits", "permit_divisions"):
         if action == "permit_divisions":
@@ -624,7 +740,8 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                 return json_response(200, {"results": find_permits(query.get("q") or "", region=query.get("region") or "")})
             return json_response(200, find_permit_divisions(permit_id))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            return json_response(502, {"error": "Couldn't load permit details from Recreation.gov. Try again shortly."})
+            return json_response(502, {"error": "Couldn't load permit details from Recreation.gov. Try again shortly.",
+                                       "api_health": get_api_health_fn()})
 
     if action == "availability":
         park_id = campground_id(query.get("park_id"))
@@ -642,7 +759,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
             result = fetch_available(park_id, start.isoformat(), end.isoformat(), **options)
             return json_response(200, result)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
-            return json_response(502, {"error": AVAILABILITY_ERROR})
+            return json_response(502, {"error": AVAILABILITY_ERROR, "api_health": get_api_health_fn()})
 
     if action == "permit_availability":
         try:
@@ -658,7 +775,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                                             group_size=group_size, weekends_only=query.get("weekends_only") == "true")
             return json_response(200, result)
         except (OSError, RecreationRequestError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
-            return json_response(502, {"error": AVAILABILITY_ERROR})
+            return json_response(502, {"error": AVAILABILITY_ERROR, "api_health": get_api_health_fn()})
 
     if method == "POST":
         try:
@@ -693,6 +810,18 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         })
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
+    if action == "permit_reminders":
+        now = recgov.now()
+        if method == "POST":
+            try:
+                updated = change_permit_reminders(config, data, now)
+            except ValueError as error:
+                return json_response(400, {"error": str(error)})
+            if updated != config and not save_config_fn(bucket_name, user_id, updated):
+                return json_response(500, {"error": "Couldn't save your permit reminders."})
+            config = updated
+        return json_response(200, permit_reminder_state(config, now.date()))
+
     searches = config.get("searches", [])
     alerts = {**CAMP_ALERT_DEFAULTS, **config.get("favorite_weekend_alerts", {})}
     permit_alerts = {**PERMIT_ALERT_DEFAULTS, **config.get("favorite_permit_weekend_alerts", {})}
@@ -702,7 +831,17 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
             "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
             "favorites": config.get("favorites", []), "favorite_weekend_alerts": alerts,
             "favorite_permits": favorite_permits, "favorite_permit_weekend_alerts": permit_alerts,
+            "settings": user_settings(config), "api_health": get_api_health_fn(),
         })
+
+    if action == "settings":
+        try:
+            settings = change_settings(user_settings(config), data)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+        if not save_config_fn(bucket_name, user_id, {**config, "settings": settings}):
+            return json_response(500, {"error": "Couldn't save your settings."})
+        return json_response(200, {"settings": settings})
 
     if action == "favorite_permit_alerts":
         try:

@@ -16,6 +16,8 @@ from html import escape
 import re
 
 import recgov
+from notification_history import load_notifications, notification_entry, record_notification
+from permit_reminders import REMINDER_TIME, TARGET_REMINDERS, send_reminders, upcoming_targets
 
 LOG = logging.getLogger(__name__)
 
@@ -79,7 +81,7 @@ def save_user_config(bucket_name, user_id, config):
         LOG.error("Error saving user config for %s: %s", user_id, e)
         return False
 
-def get_all_user_configs(bucket_name):
+def get_all_user_configs(bucket_name, *, reminders_only=False):
     """Get all user configurations for scheduled monitoring"""
     s3 = boto3.client('s3')
     user_configs = []
@@ -91,13 +93,16 @@ def get_all_user_configs(bucket_name):
             return []
         
         for obj in response['Contents']:
-            if obj['Key'].endswith('.json'):
+            if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
-                if config and (
+                if not config:
+                    continue
+                include = (config.get("permit_release_reminders") or config.get(TARGET_REMINDERS)) if reminders_only else (
                     config.get("searches") or build_favorite_weekend_search(config)
                     or build_favorite_permit_weekend_searches(config)
-                ):
+                )
+                if include:
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
                     user_configs.append(config)
@@ -493,7 +498,7 @@ def process_permit_search(search_config, *, favorite_weekends=False):
         **({'favorite_permit_dates': favorite_dates} if favorite_weekends else {}),
     }
 
-def notify_user(result, user_config, search_config):
+def notify_user(result, user_config, search_config, *, record_check_time=False):
     """Send notifications to a user via their preferred channels with state-based change detection"""
     notifications_sent = 0
     
@@ -511,7 +516,7 @@ def notify_user(result, user_config, search_config):
     
     should_notify, reason, new_state = should_notify_availability_change(result, last_state)
     
-    if not last_state or any(
+    if record_check_time or not last_state or any(
         new_state.get(key, default) != last_state.get(key, default)
         for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False),
                              ('favorite_weekends', []), ('favorite_permit_dates', []))
@@ -573,8 +578,10 @@ def notify_user(result, user_config, search_config):
                             formatted_message = message
                         
                         telegram_result = send_telegram_notification(bot_token, user_id, formatted_message)
-                    if telegram_result and telegram_result.get('ok'):
+                    if bot_token and telegram_result and telegram_result.get('ok'):
                         notifications_sent += 1
+                        record_delivered_notification(user_id, "permit" if is_permit else "campground",
+                                                      search_name, formatted_message)
                         result['telegram_notification_sent'] = True
                         result['notification_reason'] = reason
                         LOG.info("Sent notification to user %s: %s", user_id, reason)
@@ -630,7 +637,8 @@ def _send_error_notification(result, user_config):
     notification_settings = user_config.get('notification_settings', {})
     
     # Send Telegram notification if enabled
-    if notification_settings.get('telegram_enabled', True):
+    if (notification_settings.get('telegram_enabled', True)
+        and user_config.get("settings", {}).get("notifications", {}).get("error_alerts", True)):
         user_id = user_config.get('_user_id')
         if user_id:
             try:
@@ -638,8 +646,9 @@ def _send_error_notification(result, user_config):
                 if bot_token:
                     formatted_message = f"<b>{title}</b>\n\n{message}"
                     telegram_result = send_telegram_notification(bot_token, user_id, formatted_message)
-                if telegram_result and telegram_result.get('ok'):
+                if bot_token and telegram_result and telegram_result.get('ok'):
                     notifications_sent += 1
+                    record_delivered_notification(user_id, "error", title, formatted_message)
                     result['telegram_notification_sent'] = True
                     LOG.info("Sent error notification to user %s", user_id)
             except Exception as telegram_error:
@@ -647,6 +656,11 @@ def _send_error_notification(result, user_config):
                 result['telegram_notification_error'] = str(telegram_error)
     
     return notifications_sent
+
+def record_delivered_notification(user_id, kind, title, message):
+    bucket = os.environ.get("CONFIG_BUCKET")
+    if bucket:
+        record_notification(bucket, user_id, notification_entry(kind, title, message))
 
 def sanitize_for_telegram(text):
     """Sanitize text for safe Telegram sending"""
@@ -671,7 +685,7 @@ def sanitize_for_telegram(text):
     
     return text
 
-def send_telegram_notification(bot_token, chat_id, message):
+def send_telegram_notification(bot_token, chat_id, message, *, parse_mode="HTML"):
     """Send a message to Telegram"""
     try:
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -680,8 +694,9 @@ def send_telegram_notification(bot_token, chat_id, message):
         data = {
             'chat_id': chat_id,
             'text': message,
-            'parse_mode': 'HTML'
         }
+        if parse_mode:
+            data['parse_mode'] = parse_mode
         
         encoded_data = urllib.parse.urlencode(data).encode()
         req = urllib.request.Request(url, data=encoded_data)
@@ -691,6 +706,9 @@ def send_telegram_notification(bot_token, chat_id, message):
             return json.loads(result)
             
     except Exception as e:
+        if not parse_mode:
+            LOG.debug("Telegram plain send failed: %s", type(e).__name__)
+            return None
         LOG.debug("Telegram HTML send failed: %s", type(e).__name__)
         
         # Fallback: try without any parsing
@@ -723,7 +741,10 @@ def notify_archived_searches(bot_token, chat_id, archived):
     )
     message = f"📦 <b>Auto-archived expired searches</b>\n\n{details}\n\nUse /archived to view them."
     result = send_telegram_notification(bot_token, chat_id, message)
-    return bool(result and result.get('ok'))
+    delivered = bool(result and result.get('ok'))
+    if delivered:
+        record_delivered_notification(chat_id, "archive", "Expired searches archived", message)
+    return delivered
 
 def handle_manual_check(event, context):
     """Handle manual check requests from Telegram bot"""
@@ -757,8 +778,17 @@ def handle_manual_check(event, context):
                 "body": json.dumps({"error": "No searches found"})
             }
         
-        archived = archive_expired_searches(user_config)
-        archive_saved = bool(archived and save_user_config(bucket_name, user_id, user_config))
+        archived = []
+        archive_saved = False
+        reference_date = datetime.now().date()
+        if any(is_search_expired(search, reference_date) for search in user_config.get("searches", [])):
+            latest_config = load_user_config(bucket_name, user_id)
+            if latest_config is not None:
+                user_config = latest_config
+                archived = archive_expired_searches(user_config)
+                archive_saved = bool(archived and save_user_config(bucket_name, user_id, user_config))
+            else:
+                archived = archive_expired_searches(user_config)
         if archived:
             if archive_saved:
                 if bot_token and chat_id:
@@ -818,13 +848,18 @@ def handle_manual_check(event, context):
                         else:
                             message += "🏕 Book now! 🏕"
                     
-                    send_telegram_notification(bot_token, chat_id, message)
+                    delivery = send_telegram_notification(bot_token, chat_id, message)
+                    if (delivery or {}).get("ok"):
+                        record_delivered_notification(user_id, result.get("search_type", "campground"), search_name, message)
                     LOG.info("Sent availability notification for %s", search_name)
                 elif result.get('error') and bot_token and chat_id:
                     # Only notify for important errors (not transient API issues)
-                    if not result.get('transient') and _should_notify_error(result['error']):
+                    if (not result.get('transient') and _should_notify_error(result['error'])
+                        and user_config.get("settings", {}).get("notifications", {}).get("error_alerts", True)):
                         error_message = f"⚠️ <b>Error in search: {search_name}</b>\n\n{result['error']}\n\nPlease check your search criteria."
-                        send_telegram_notification(bot_token, chat_id, error_message)
+                        delivery = send_telegram_notification(bot_token, chat_id, error_message)
+                        if (delivery or {}).get("ok"):
+                            record_delivered_notification(user_id, "error", search_name, error_message)
                         LOG.info("Sent error notification for %s", search_name)
                     else:
                         LOG.warning("Transient error for %s (not notifying): %s", search_name, result['error'])
@@ -886,6 +921,41 @@ def handle_manual_check(event, context):
             "body": json.dumps({"error": str(e)})
         }
 
+def check_permit_release_reminders(bucket_name):
+    now = recgov.now()
+    if (now.hour, now.minute) != REMINDER_TIME:
+        return 0
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+
+    def notify(user_id, text):
+        response = send_telegram_notification(bot_token, user_id, text, parse_mode=None)
+        if (response or {}).get("ok"):
+            record_notification(bucket_name, user_id, notification_entry("reminder", "Permit release reminder", text))
+        return response
+
+    configs = get_all_user_configs(bucket_name, reminders_only=True)
+    if not configs:
+        return 0
+    s3 = boto3.client("s3") if bot_token else None
+    sent = 0
+    today = now.date()
+    for config in configs:
+        user_id = config["_user_id"]
+        try:
+            if upcoming_targets(config, today) != config.get(TARGET_REMINDERS, []):
+                latest = load_user_config(bucket_name, user_id)
+                if latest is not None:
+                    config = latest
+                    targets = upcoming_targets(latest, today)
+                    if targets != latest.get(TARGET_REMINDERS, []):
+                        save_user_config(bucket_name, user_id, {**latest, TARGET_REMINDERS: targets})
+            if s3 is not None and config.get("permit_release_reminders"):
+                sent += send_reminders(s3, bucket_name, user_id, config, today, notify)
+        except Exception as error:
+            LOG.error("Permit release reminder check failed for user %s: %s", user_id, type(error).__name__)
+    return sent
+
+
 def campsite_checker_handler(event, context):
     """
     Main Campsite Checker Lambda handler
@@ -922,6 +992,12 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({"error": error_msg})
             }
         
+        notifications_sent = 0
+        try:
+            notifications_sent = check_permit_release_reminders(bucket_name)
+        except Exception as error:
+            LOG.error("Permit release reminder check failed: %s", type(error).__name__)
+
         if not CAMPING_AVAILABLE:
             error_msg = "Camping module not available"
             LOG.error("%s", error_msg)
@@ -930,7 +1006,9 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({"error": error_msg})
             }
         
-        if recgov.is_quiet_hours():
+        user_configs = get_all_user_configs(bucket_name)
+        active_configs = [config for config in user_configs if not recgov.user_is_quiet(config)]
+        if not active_configs and (user_configs or recgov.is_quiet_hours()):
             LOG.info("Quiet hours; skipping scheduled check")
             return {
                 "statusCode": 200,
@@ -939,20 +1017,16 @@ def campsite_checker_handler(event, context):
                     "total_searches": 0,
                     "archived_searches": 0,
                     "availabilities_found": 0,
-                    "notifications_sent": 0,
+                    "notifications_sent": notifications_sent,
                     "users_processed": 0
                 })
             }
 
         results = []
-        notifications_sent = 0
         total_searches = 0
         archived_count = 0
         
-        # Load all user configurations
-        user_configs = get_all_user_configs(bucket_name)
-        
-        if not user_configs:
+        if not active_configs:
             LOG.info("No user configurations found")
             return {
                 "statusCode": 200,
@@ -961,12 +1035,12 @@ def campsite_checker_handler(event, context):
                     "total_searches": 0,
                     "archived_searches": 0,
                     "availabilities_found": 0,
-                    "notifications_sent": 0,
+                    "notifications_sent": notifications_sent,
                     "users_processed": 0
                 })
             }
         
-        for user_config in user_configs:
+        for user_config in active_configs:
             user_id = user_config.get('_user_id', 'unknown')
             has_expired_searches = bool(archive_expired_searches(user_config))
 
@@ -988,7 +1062,7 @@ def campsite_checker_handler(event, context):
                     # Send notifications to this user
                     original_settings = search_availability_settings(search_config)
                     last_state = search_config.get('last_availability_state')
-                    notifications_sent += notify_user(result, user_config, search_config)
+                    notifications_sent += notify_user(result, user_config, search_config, record_check_time=True)
                     new_state = search_config.get('last_availability_state')
                     if last_state != new_state:
                         updated_states[search_config.get('name')] = (original_settings, new_state)

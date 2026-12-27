@@ -162,7 +162,24 @@ def test_429_backs_off_doubles_and_resets(s3, clock, upstream):
     upstream.return_value = response(payload={"campsites": {}})
     next_invocation(0)
     RecreationClient.get_availability("123", MARCH)
-    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {}
+    recovered = json.loads(s3.objects["users/_recgov/backoff.json"])
+    assert "status" not in recovered
+    assert recovered["last_ok_at"] == clock.now
+
+
+def test_success_refreshes_shared_backoff_without_writing_during_pause(s3, clock, monkeypatch):
+    recgov.record_response(200)
+    remote = {"status": 429, "until": clock.now + 900, "failures": 3,
+              "last_error_at": clock.now + 1, "notified": True}
+    s3.objects["users/_recgov/backoff.json"] = json.dumps(remote).encode()
+    clock.now += 2
+    write = Mock(wraps=recgov._write)
+    monkeypatch.setattr(recgov, "_write", write)
+    recgov.record_response(200)
+    write.assert_not_called()
+    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == remote
+    with pytest.raises(recgov.Blocked):
+        recgov.before_request()
 
 
 def test_retry_after_is_honored(s3, clock, upstream):
@@ -187,9 +204,13 @@ def test_retry_after_accepts_http_dates(s3, clock, upstream, header, wait):
 def test_403_notifies_enabled_telegram_users_once_per_block(s3, clock, upstream, monkeypatch):
     s3.objects["users/telegram_11.json"] = b"{}"
     s3.objects["users/telegram_22.json"] = b'{"notification_settings": {"telegram_enabled": false}}'
+    s3.objects["users/telegram_33.json"] = b'{"settings": {"notifications": {"api_alerts": false}}}'
+    s3.objects["users/telegram_11_notifications.json"] = b"[]"
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     send = MagicMock()
     monkeypatch.setattr(recgov.urllib.request, "urlopen", send)
+    record = Mock()
+    monkeypatch.setattr(recgov, "record_notification", record)
     upstream.return_value = response(403)
     for _ in range(2):
         next_invocation()
@@ -199,12 +220,16 @@ def test_403_notifies_enabled_telegram_users_once_per_block(s3, clock, upstream,
     assert send.call_count == 1
     assert b"chat_id=11" in send.call_args.kwargs["data"]
     assert b"403" in send.call_args.kwargs["data"]
+    assert record.call_args.args[:2] == ("bucket", "11")
+    recgov.record_response(429)
+    assert send.call_count == 2
+    assert b"429" in send.call_args.kwargs["data"]
 
 
 def test_403_pause_is_saved_before_the_notice_is_sent(s3, monkeypatch):
     saved = []
-    monkeypatch.setattr(recgov, "_notify_forbidden",
-                        lambda wait: saved.append(json.loads(s3.objects["users/_recgov/backoff.json"])) or True)
+    monkeypatch.setattr(recgov, "_notify_api_backoff",
+                        lambda status, wait: saved.append(json.loads(s3.objects["users/_recgov/backoff.json"])) or True)
     recgov.record_response(403)
     assert saved[0]["status"] == 403
     assert saved[0]["notified"] is False
@@ -250,16 +275,36 @@ def test_quiet_hours_are_11pm_to_6am_pacific(utc_hour, quiet):
 
 def test_quiet_hours_skip_scheduled_runs_but_not_manual_checks(monkeypatch):
     monkeypatch.setattr(recgov, "is_quiet_hours", lambda: True)
-    users = Mock()
+    users = Mock(return_value=[{"searches": [{"name": "Legacy search"}]}])
     manual = Mock(return_value={"statusCode": 200})
     monkeypatch.setattr(campsite_handler, "get_all_user_configs", users)
     monkeypatch.setattr(campsite_handler, "handle_manual_check", manual)
     monkeypatch.setenv("CONFIG_BUCKET", "bucket")
     result = campsite_handler.campsite_checker_handler({}, None)
     assert json.loads(result["body"])["message"] == "Quiet hours"
-    users.assert_not_called()
+    users.assert_called_once_with("bucket")
     campsite_handler.campsite_checker_handler({"manual_check": True, "user_id": "1"}, None)
     manual.assert_called_once()
+
+
+def test_api_health_reports_shared_backoff_and_recovery(s3, clock, monkeypatch):
+    assert recgov.get_api_health() == {"state": "ok", "status": None, "failures": 0,
+                                       "retry_until": None, "last_ok_at": None, "last_error_at": None}
+    monkeypatch.setattr(recgov, "_notify_api_backoff", lambda _status, _wait: False)
+    recgov.record_response(200)
+    first_ok = clock.now
+    for status, label in [(429, "throttled"), (403, "blocked")]:
+        clock.now += 1
+        recgov.record_response(status)
+        health = recgov.get_api_health()
+        assert health["state"] == label and health["status"] == status
+        assert health["last_error_at"] == clock.now
+        assert health["last_ok_at"] == first_ok
+        clock.now = health["retry_until"]
+        assert recgov.get_api_health()["state"] == "ok"
+    recgov.record_response(200)
+    assert recgov.get_api_health()["failures"] == 0
+    assert recgov.get_api_health()["last_ok_at"] == clock.now
 
 
 def test_static_metadata_is_cached_in_s3(s3, upstream):

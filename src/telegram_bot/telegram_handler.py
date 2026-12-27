@@ -107,7 +107,7 @@ def get_all_user_configs(bucket_name):
             return []
         
         for obj in response['Contents']:
-            if obj['Key'].endswith('.json'):
+            if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
                 if config:
@@ -177,6 +177,7 @@ I'll help you monitor recreation.gov campsites and wilderness permits and notify
 *Available Commands:*
 • `/add` - Add a new campsite search
 • `/addpermit` - Add a wilderness permit search
+• `/reminders` - Manage 6:55 a.m. Pacific permit release reminders
 • `/list` - Show your active searches
 • `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search
@@ -522,6 +523,30 @@ def handle_toggle_command(chat_id, message_text, bot_token, bucket_name, user_id
             bot_token
         )
 
+def handle_reminders_command(chat_id, message_text, bot_token, bucket_name, user_id):
+    if chat_id != user_id:
+        return send_telegram_notification(chat_id, "Manage permit reminders in a private chat with this bot.", bot_token)
+    _, *args = message_text.split()
+    action = args[0].lower() if args else "status"
+    usage = (
+        "`/reminders on` or `/reminders off` for 6:55 a.m. Pacific permit release reminders.\n"
+        "Manage favorite permits in the Search Manager."
+    )
+    if len(args) > 1 or action not in ("status", "on", "off"):
+        return send_telegram_notification(chat_id, usage, bot_token)
+
+    config = load_user_config(bucket_name, user_id)
+    if not config:
+        return send_telegram_notification(chat_id, "❌ Error loading your configuration", bot_token)
+    if action in ("on", "off"):
+        config["permit_release_reminders"] = action == "on"
+        if not save_user_config(bucket_name, user_id, config):
+            return send_telegram_notification(chat_id, "❌ Error saving changes", bot_token)
+
+    status = "on" if config.get("permit_release_reminders") else "off"
+    return send_telegram_notification(chat_id, f"Permit release reminders are *{status}*.\n\n{usage}", bot_token)
+
+
 def handle_delete_command(chat_id, message_text, bot_token, bucket_name, user_id):
     """Handle /delete command"""
     parts = message_text.split(maxsplit=1)
@@ -764,6 +789,8 @@ def telegram_bot_handler(event, context):
             handle_archived_command(chat_id, bot_token, bucket_name, user_id)
         elif text.startswith('/toggle'):
             handle_toggle_command(chat_id, text, bot_token, bucket_name, user_id)
+        elif re.match(r'/reminders(?:@\w+)?(?:\s|$)', text):
+            handle_reminders_command(chat_id, text, bot_token, bucket_name, user_id)
         elif text.startswith('/deleteall'):
             handle_delete_all_command(chat_id, bot_token, bucket_name, user_id)
         elif text.startswith('/delete'):
@@ -777,6 +804,7 @@ def telegram_bot_handler(event, context):
 *Available Commands:*
 • `/add` - Add a new campsite search
 • `/addpermit` - Add a wilderness permit search
+• `/reminders` - Manage 6:55 a.m. Pacific permit release reminders
 • `/list` - Show your active searches  
 • `/archived` - Show your archived searches
 • `/toggle <name>` - Enable/disable a search

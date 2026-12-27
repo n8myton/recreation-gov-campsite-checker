@@ -136,6 +136,45 @@ secret. Don't save a real secret in the sample files.
 
 If you get responses, congratulations! Your bot is working. 🎉
 
+## Permit release reminders
+
+In the Search Manager, open Explore → Permits → Permit reminders to opt in,
+change weekend drops, or add and remove target entry dates. You can also use
+`/reminders on` and `/reminders off` in a private chat. Release reminders
+and favorite permit weekend availability alerts are independent settings.
+
+At 6:55 a.m. Pacific, the bot sends one message per matching permit with the
+entry dates and a Recreation.gov registration link for the 7:00 a.m. release.
+Watched searches must be enabled and include the entry date, with Friday and
+Saturday respected for weekend-only searches. Weekend drops are on by default
+after opting in and only apply to favorite permits with Friday or Saturday
+entry dates. A target date can be any weekday and is matched against each
+upcoming release for that specific permit and entry date. Past targets are
+removed automatically.
+For six-month windows, the bot matches dates newly inside the rolling horizon
+since yesterday, using calendar months clamped to the last valid day.
+
+| Permit | Release reminders |
+| --- | --- |
+| [Inyo wilderness](https://www.fs.usda.gov/r05/inyo/permits/wilderness-permits) | Six months and 14 days ahead for May 1–November 1 entry dates |
+| [Hoover wilderness](https://www.recreation.gov/permits/445856) | Six months and 3 days ahead for June 15–October 15 entry dates |
+| [Yosemite wilderness](https://www.nps.gov/yose/planyourvisit/wildfaq.htm) | 7 days ahead; the advance lottery and its 9 a.m. leftovers are not part of the 7 a.m. reminder |
+| [Sequoia and Kings Canyon wilderness](https://www.nps.gov/seki/planyourvisit/wilderness_permits.htm) | Six months ahead; in-person walk-ups are not an online release |
+| [Mt. Whitney](https://www.fs.usda.gov/r05/inyo/wilderness/mount-whitney) | April 22 post-lottery release for May 1–November 1 entry dates |
+| Other permit IDs | Default calendar estimate: six months and 14 days ahead |
+
+These calendar reminders do not check live inventory, cancellations, or
+season dates that vary by year or trailhead. Confirm rules for your trip
+on the official permit page.
+
+The `campbot` Lambda uses its existing once-per-minute schedule and checks
+reminders only during the 6:55 a.m. minute in `America/Los_Angeles`, year-round.
+No new EventBridge rule or deploy permissions are needed. The checker uses its
+existing `CONFIG_BUCKET` and `TELEGRAM_BOT_TOKEN`; its execution role needs
+`s3:PutObject` under `users/permit-release-reminders/` to atomically claim each
+Pacific date, Telegram user and permit before sending. Failed or ambiguous
+Telegram sends retain the claim to prevent duplicate messages.
+
 ## 🔧 IAM Permissions
 
 Your Lambda execution role needs these permissions:

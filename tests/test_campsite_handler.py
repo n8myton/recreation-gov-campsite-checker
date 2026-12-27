@@ -4,9 +4,65 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 import camping
 import campsite_handler as handler
+import notification_history
+
+
+@pytest.mark.parametrize("error_code", ["NoSuchKey", "AccessDenied"])
+def test_notification_history_cap_empty_and_write_conflict(monkeypatch, error_code):
+    s3 = Mock()
+    monkeypatch.setattr(notification_history.boto3, "client", lambda _: s3)
+    not_found = ClientError({"Error": {"Code": error_code}}, "GetObject")
+    s3.get_object.side_effect = not_found
+    assert handler.load_notifications("bucket", 12) == []
+    old = [{"timestamp": f"2026-01-01T00:00:{i:02}Z"} for i in range(50)]
+    entry = {"timestamp": "2026-01-01T00:01:00Z", "message": "open"}
+    s3.get_object.side_effect = [
+        not_found, {"Body": BytesIO(json.dumps(old).encode()), "ETag": "version"},
+    ]
+    s3.put_object.side_effect = [ClientError({"Error": {"Code": "412"}}, "PutObject"), None]
+    assert handler.record_notification("bucket", 12, entry)
+    first, second = [item.kwargs for item in s3.put_object.call_args_list]
+    assert first["IfNoneMatch"] == "*" and second["IfMatch"] == "version"
+    assert second["Key"] == "users/telegram_12_notifications.json"
+    entries = json.loads(second["Body"])
+    assert entries == [entry, *reversed(old[1:])]
+    s3.get_object.side_effect = OSError("offline")
+    assert not handler.record_notification("bucket", 12, entry)
+
+
+@pytest.mark.parametrize("delivery", [{"ok": True}, {"ok": False}, None, OSError("Telegram unavailable")])
+def test_permit_release_reminder_records_only_successful_delivery(monkeypatch, delivery):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler.recgov, "now", lambda: datetime(2027, 7, 9, 6, 55, tzinfo=handler.recgov.PACIFIC))
+    configs = Mock(return_value=[{
+        "_user_id": "12", "permit_release_reminders": True,
+        "favorite_permits": [{"permit_id": "445859"}],
+    }])
+    monkeypatch.setattr(handler, "get_all_user_configs", configs)
+    s3 = Mock()
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    monkeypatch.setattr(handler.boto3, "client", lambda _: s3)
+    send = Mock(side_effect=[delivery])
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+
+    delivered = delivery == {"ok": True}
+    assert handler.check_permit_release_reminders("bucket") == int(delivered)
+    send.assert_called_once()
+    writes = s3.put_object.call_args_list
+    assert len(writes) == 1 + int(delivered)
+    if delivered:
+        history = writes[1].kwargs
+        assert history["Bucket"] == "bucket"
+        assert history["Key"] == "users/telegram_12_notifications.json"
+        entry, = json.loads(history["Body"])
+        assert entry["type"] == "reminder"
+        assert entry["title"] == "Permit release reminder"
+        assert "2027-07-16" in entry["message"]
+        assert entry["url"] == "https://www.recreation.gov/permits/445859/registration"
 
 
 @pytest.fixture
@@ -25,6 +81,22 @@ def search(monkeypatch):
         "nights": 2,
         "allow_mixed_sites": True,
     }
+
+
+@pytest.mark.parametrize("count,error", [(3, False), (0, False), (0, True)])
+def test_scheduled_search_check_time_updates_only_for_valid_results(monkeypatch, count, error):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    previous = {"has_sites": bool(count), "site_count": count, "last_checked": "2026-01-01T12:00:00"}
+    search = {"last_availability_state": previous}
+    result = {"has_availabilities": bool(count), "available_count": count}
+    if error:
+        result.update(error="Rate limited", transient=True)
+    assert handler.notify_user(result, {}, search, record_check_time=True) == 0
+    if error:
+        assert search["last_availability_state"] is previous
+    else:
+        assert search["last_availability_state"]["site_count"] == count
+        assert search["last_availability_state"]["last_checked"] != previous["last_checked"]
 
 
 def test_scheduled_mixed_only_alert_has_legs_without_counting_them_as_sites(

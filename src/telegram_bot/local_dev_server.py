@@ -8,8 +8,8 @@ import os
 import secrets
 import sys
 import time
-from datetime import date, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from datetime import date, datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "campsite_checker"))
@@ -101,6 +101,19 @@ def main():
 
     token = secrets.token_hex(32)
     config = {"searches": [], "archived_searches": []}
+    demo_health = {"state": "throttled", "status": 429, "failures": 1,
+                   "retry_until": time.time() + 300, "last_ok_at": time.time() - 180,
+                   "last_error_at": time.time()}
+    demo_notifications = [
+        {"type": "campground", "title": "Upper Pines · Friday + Saturday",
+         "timestamp": datetime.fromtimestamp(time.time() - 3600, timezone.utc).isoformat(),
+         "message": "A Friday + Saturday campsite just opened at Upper Pines.",
+         "url": "https://www.recreation.gov/camping/campgrounds/232447"},
+        {"type": "permit", "title": "Mt. Whitney permit opening",
+         "timestamp": datetime.fromtimestamp(time.time() - 86400, timezone.utc).isoformat(),
+         "message": "A Mt. Whitney permit opening was found for your search.",
+         "url": "https://www.recreation.gov/permits/445860"},
+    ]
     if args.demo:
         os.environ["ALLOWED_TELEGRAM_USER_IDS"] = "1"
         config["favorites"] = DEMO_PARKS[:3]
@@ -110,6 +123,7 @@ def main():
             "permits": [demo_permits(row[1])[0] for row in (CATALOG[2], CATALOG[6])],
         })
         config["favorite_permit_weekend_alerts"] = PERMIT_ALERT_DEFAULTS.copy()
+        config["settings"] = {"default_group_size": 3}
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),
@@ -124,7 +138,11 @@ def main():
                 "weekends_only": not enabled,
                 "allow_mixed_sites": enabled,
             }, name)
-            config["searches"].append({**search, "enabled": enabled})
+            count = 3 if enabled else 0
+            checked = datetime.now(timezone.utc) - timedelta(minutes=12 if enabled else 36)
+            config["searches"].append({**search, "enabled": enabled, "last_availability_state": {
+                "has_sites": count > 0, "site_count": count, "last_checked": checked.isoformat(),
+            }})
         config["searches"].append(new_search({
             "search_type": "permit",
             "permit_id": "445856",
@@ -134,6 +152,10 @@ def main():
             "start_date": (today + timedelta(days=21)).isoformat(),
             "end_date": (today + timedelta(days=27)).isoformat(),
         }, "Incredible Hulk · Little Slide Canyon"))
+        config["searches"][-1]["last_availability_state"] = {
+            "has_sites": True, "site_count": 1,
+            "last_checked": (datetime.now(timezone.utc) - timedelta(minutes=7)).isoformat(),
+        }
         config["archived_searches"].append({
             **config["searches"][0],
             "name": "Upper Pines · Previous trip",
@@ -167,7 +189,9 @@ def main():
             }, token, "local", lambda *_: config, save_config, **(
                 {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds,
                  "find_permits": demo_permits, "find_permit_divisions": demo_permit_divisions,
-                 "fetch_permit_available": demo_permit_availability}
+                 "fetch_permit_available": demo_permit_availability,
+                 "load_notifications_fn": lambda *_: demo_notifications,
+                 "get_api_health_fn": lambda: demo_health}
                 if args.demo else {}
             ))
             self.send_response(response["statusCode"])
@@ -180,7 +204,7 @@ def main():
 
         do_GET = do_POST = do_OPTIONS = dispatch
 
-    with HTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"Search Manager preview: http://127.0.0.1:{args.port}", flush=True)
         server.serve_forever()
 

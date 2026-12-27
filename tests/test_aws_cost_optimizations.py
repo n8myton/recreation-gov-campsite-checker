@@ -94,8 +94,9 @@ def check_result(search, site_count):
 
 @pytest.mark.parametrize(("previous", "current", "expected_puts"), [
     ((1, 4), (2, 0), 1),
-    ((1, 0), (1, 0), 0),
-    ((1, 0), (None, 0), 0),
+    ((1, 0), (1, 0), 1),
+    ((1, 0), (None, 0), 1),
+    ((1, 0), (None, None), 0),
 ])
 def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expected_puts):
     config = {
@@ -127,7 +128,13 @@ def test_scheduled_state_writes_are_batched(monkeypatch, previous, current, expe
         assert saved["Key"] == "users/telegram_1.json"
         saved_config = json.loads(saved["Body"])
         assert "_user_id" not in saved_config
-        assert [s["last_availability_state"]["site_count"] for s in saved_config["searches"]] == list(current)
+        for index, search in enumerate(saved_config["searches"]):
+            state = search["last_availability_state"]
+            if current[index] is None:
+                assert state == search_state(previous[index])
+            else:
+                assert state["site_count"] == current[index]
+                assert datetime.fromisoformat(state["last_checked"])
 
 
 @pytest.mark.parametrize("config_deleted", [False, True])

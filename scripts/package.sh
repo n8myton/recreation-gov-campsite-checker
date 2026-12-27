@@ -27,7 +27,7 @@ package_telegram() (
     trap 'rm -rf "$build_dir"' EXIT
     python3 -m pip install -q -r "$telegram_dir/telegram_requirements.txt" -t "$build_dir"
     cp "$telegram_dir"/{telegram_handler.py,mini_app.py,mini_app.html,sierra_permits.py} "$build_dir/"
-    cp "$campbot_dir/recgov.py" "$build_dir/"
+    cp "$campbot_dir"/{recgov.py,notification_history.py,permit_reminders.py} "$build_dir/"
     cp -r "$campbot_dir"/{clients,enums,utils} "$build_dir/"
 
     # Remove old package
@@ -60,7 +60,10 @@ package_campbot() {
     cp "$PROJECT_ROOT/src/campsite_checker/campsite_handler.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/camping.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/permits.py" "$TEMP_DIR/"
+    cp "$PROJECT_ROOT/src/campsite_checker/permit_reminders.py" "$TEMP_DIR/"
+    cp "$PROJECT_ROOT/src/telegram_bot/sierra_permits.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/recgov.py" "$TEMP_DIR/"
+    cp "$PROJECT_ROOT/src/campsite_checker/notification_history.py" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/clients" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/enums" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/utils" "$TEMP_DIR/"
