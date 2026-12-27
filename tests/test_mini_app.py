@@ -170,6 +170,33 @@ def test_search_form_builds_campground_and_permit_payloads(app):
     assert completed.returncode == 0, completed.stderr
 
 
+def test_enter_searches_permits_without_submitting_the_form(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the permit lookup.")
+    request, *_ = app
+    html = request()["body"]
+    handler = html[html.index("  get('permit-query').addEventListener('keydown'"):
+                   html.index("  for (const control of form.querySelectorAll('[data-permit-region]'))")]
+    script = """
+      const assert = require('node:assert/strict');
+      let callback, searches = 0, prevented = 0;
+      const get = () => ({addEventListener: (_event, handler) => callback = handler});
+      const lookupPermits = () => searches++;
+      const event = {preventDefault: () => prevented++};
+    """ + handler + """
+      callback({...event, key: 'Escape'});
+      callback({...event, key: 'Enter', isComposing: true});
+      assert.equal(searches, 0);
+      assert.equal(prevented, 0);
+      callback({...event, key: 'Enter'});
+      assert.equal(searches, 1);
+      assert.equal(prevented, 1);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_mobile_theme_colors_preserve_readable_contrast(app):
     node = shutil.which("node")
     if not node:
