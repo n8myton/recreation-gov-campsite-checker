@@ -2176,6 +2176,7 @@
       renderCombinedPermits(radar, range, jobs);
       return;
     }
+    const openCards = new Map();
     for (const {permit, openings, error} of jobs) {
       const card = element('article', undefined, 'panel radar-card');
       const top = element('div', undefined, 'radar-top');
@@ -2195,7 +2196,12 @@
       else overviewCalendar(card, range, {
         counts: new Map([...openings].map(([date, divisions]) => [date, divisions.length])),
         noun: 'open trailhead', selected: browsePermit ? permitDate : '', inCard: true,
-        onSelect: (date, close) => { if (browsePermit) permitDate = date; closePermitDetails = close; },
+        onSelect: (date, close) => {
+          if (browsePermit) permitDate = date;
+          openCards.delete(id);
+          if (close) openCards.set(id, close);
+          closePermitDetails = [...openCards.values()].at(-1) || null;
+        },
         details: (date) => [permitOpeningRow(permit, openings.get(date), date)],
       });
     }
