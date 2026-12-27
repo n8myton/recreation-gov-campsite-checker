@@ -223,7 +223,11 @@ def should_notify_availability_change(result, last_state):
     if has_mixed_plans:
         current_state['has_mixed_site_plans'] = True
     if 'favorite_weekends' in result:
-        current_state['favorite_weekends'] = result['favorite_weekends']
+        failed_parks = set(result.get('failed_parks', []))
+        previous_weekends = (last_state or {}).get('favorite_weekends', [])
+        current_state['favorite_weekends'] = sorted(set(result['favorite_weekends']).union(
+            weekend for weekend in previous_weekends if weekend.partition(':')[0] in failed_parks
+        ))
     
     # If no previous state, notify if we have availability
     if not last_state:
@@ -338,6 +342,7 @@ def process_search(search_config, *, favorite_weekends=False):
         
         # Check each park
         info_by_park_id = {}
+        failed_parks = set()
         last_park_error = None
         for park_id in parks:
             try:
@@ -356,6 +361,7 @@ def process_search(search_config, *, favorite_weekends=False):
                 if not favorite_weekends:
                     raise
                 last_park_error = error
+                failed_parks.add(str(park_id))
                 LOG.warning("Could not check favorite campground %s: %s", park_id, error)
         if last_park_error is not None and not info_by_park_id:
             raise last_park_error
@@ -377,6 +383,8 @@ def process_search(search_config, *, favorite_weekends=False):
             'priority': search_config.get('priority', 'normal')
         }
         if favorite_weekends:
+            if failed_parks:
+                result['failed_parks'] = sorted(failed_parks)
             result['favorite_weekends'] = sorted({
                 f"{park_id}:{stay['start']}"
                 for park_id, (_, _, dates_by_site, *_) in info_by_park_id.items()

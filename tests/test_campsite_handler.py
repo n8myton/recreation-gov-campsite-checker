@@ -199,6 +199,46 @@ def test_favorite_weekend_park_failures(valid_favorite, search, monkeypatch, cap
     assert "campgrounds/404" not in send.call_args.args[2]
 
 
+def test_favorite_weekend_dedup_survives_partial_failure(search, monkeypatch):
+    config = {
+        "favorites": [{"id": "42"}, {"id": "43"}],
+        "favorite_weekend_alerts": {"enabled": True},
+        "_user_id": "123",
+    }
+    weekend_search = handler.build_favorite_weekend_search(config, date(2026, 7, 2))
+    send = Mock(return_value={"ok": True})
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+    park_info = {
+        "42": {"1": ["2026-07-03T00:00:00Z", "2026-07-04T00:00:00Z"]},
+        "43": {},
+    }
+
+    def get_park_information(park_id, *_args, **_kwargs):
+        info = park_info[park_id]
+        if info is None:
+            raise RuntimeError("429: Too Many Requests")
+        return info
+
+    monkeypatch.setattr(camping, "get_park_information", get_park_information)
+
+    def check():
+        result = handler.process_search(weekend_search, favorite_weekends=True)
+        return handler.notify_user(result, config, weekend_search), result
+
+    assert check()[0] == 1
+    original = park_info["42"]
+    park_info["42"] = None
+    sent, partial = check()
+    assert partial["failed_parks"] == ["42"]
+    assert not partial["has_availabilities"]
+    assert sent == 0
+    assert weekend_search["last_availability_state"]["favorite_weekends"] == ["42:2026-07-03"]
+    park_info["42"] = original
+    assert check()[0] == 0
+    send.assert_called_once()
+
+
 def test_scheduled_favorite_weekends_persist_and_notify_for_new_combos(search, monkeypatch):
     config = {
         "searches": [], "favorites": [{"id": "42"}],
