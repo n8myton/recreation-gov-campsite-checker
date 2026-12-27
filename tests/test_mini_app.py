@@ -254,7 +254,10 @@ def test_calendar_edits_only_the_end_of_an_ongoing_search(app):
         assert.equal(end.value, '2027-01-15');
         chooseCalendarDate(today());
         assert.equal(start.value, editing.start_date);
-        assert.equal(end.value, today());
+        assert.equal(end.value, kind === 'permit' ? today() : '2027-01-15');
+        chooseCalendarDate('2027-01-11');
+        assert.equal(start.value, editing.start_date);
+        assert.equal(end.value, '2027-01-11');
         start.value = end.value = '';
         chooseCalendarDate('2027-01-11');
         assert.equal(start.value, '2027-01-11');
@@ -262,6 +265,11 @@ def test_calendar_edits_only_the_end_of_an_ongoing_search(app):
         chooseCalendarDate('2027-01-13');
         assert.equal(end.value, '2027-01-13');
       }
+      editing = null;
+      kind = 'campground';
+      start.value = end.value = '';
+      chooseCalendarDate(today());
+      assert.equal(start.value, today());
     """
     completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
     assert completed.returncode == 0, completed.stderr

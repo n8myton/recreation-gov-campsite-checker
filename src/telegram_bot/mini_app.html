@@ -1931,10 +1931,15 @@
     return Boolean(editing && start.value && start.value < current);
   }
 
+  function canChooseCalendarDate(value, current, pastStart) {
+    return value > current || (value === current && (!pastStart || kind === 'permit'));
+  }
+
   function chooseCalendarDate(value) {
     const current = today();
-    if (value < current) return;
-    const canEnd = hasPastStart(current) ||
+    const pastStart = hasPastStart(current);
+    if (!canChooseCalendarDate(value, current, pastStart)) return;
+    const canEnd = pastStart ||
       (pickingEnd && start.value && (kind === 'permit' ? value >= start.value : value > start.value));
     if (canEnd) {
       end.value = value;
@@ -1957,7 +1962,8 @@
     get('calendar-month').textContent = monthFormat.format(calendarMonth);
     get('prev-month').disabled = calendarMonth <= firstMonth;
     get('calendar-hint').textContent = pastStart
-      ? 'Choose a new end date. Your original start date stays the same.'
+      ? (kind === 'permit' ? 'Choose a new end date.' : 'Choose a check-out date after today.') +
+        ' Your original start date stays the same.'
       : pickingEnd
         ? (kind === 'permit' ? 'Choose the last permit date.' : 'Choose your check-out date.')
         : (kind === 'permit' ? 'Choose the first permit date.' : 'Choose your check-in date.');
@@ -1972,7 +1978,7 @@
         ['calendar-day', (weekday === 0 || weekday >= 5) && 'weekend', interior && 'in-range'].filter(Boolean).join(' '));
       control.dataset.date = value;
       control.style.gridColumnStart = weekday + 1;
-      control.disabled = value < current;
+      control.disabled = !canChooseCalendarDate(value, current, pastStart);
       control.setAttribute('aria-pressed', value === start.value || value === end.value);
       control.setAttribute('aria-label', dateWithYear.format(stamp) +
         (value === start.value && value === end.value ? ', start and end date' :
