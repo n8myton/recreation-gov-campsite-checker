@@ -155,6 +155,12 @@
       display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: var(--tint);
     }
     .selected-park div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .permit-choices { max-height: 15rem; overflow: auto; padding: 2px; }
+    .permit-choices .result { grid-template-columns: 1fr; gap: 4px; }
+    #permit-division-options label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+    #permit-division-options input { flex: none; accent-color: var(--accent); }
+    #manual-permit summary { cursor: pointer; color: var(--accent-ink); font-size: .83rem; }
+    #manual-permit .form-section { padding-top: 8px; }
     .dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     input[type="date"] { appearance: none; }
     input[type="date"]::-webkit-date-and-time-value { text-align: start; }
@@ -342,10 +348,40 @@
       </div>
       <div id="permit-fields" class="panel form-section" hidden>
         <h3><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><use href="#icon-mountain"/></svg> Wilderness permit</h3>
-        <label>Permit ID or Recreation.gov URL<input id="permit-id" type="text" placeholder="e.g. 233262" autocomplete="off"></label>
-        <label>Division IDs (optional)<input id="division-ids" type="text" placeholder="e.g. 123, 456" aria-describedby="division-hint" autocomplete="off"></label>
-        <p class="muted" id="division-hint">Separate IDs with commas. Leave blank to watch all divisions.</p>
-        <label>Group size<input id="group-size" type="number" min="1" step="1" inputmode="numeric" value="1"></label>
+        <div id="permit-lookup" class="form-section">
+          <div class="presets" role="group" aria-label="Sierra permit region">
+            <button type="button" data-permit-region="" aria-pressed="true">All Sierra</button>
+            <button type="button" data-permit-region="East Side" aria-pressed="false">East Side</button>
+            <button type="button" data-permit-region="West Side · South Sierra" aria-pressed="false">West Side · South Sierra</button>
+          </div>
+          <label>Find a Sierra climbing permit<input id="permit-query" type="search" placeholder="Search crag, peak, trailhead, or permit URL" autocomplete="off" aria-describedby="permit-status"></label>
+          <p id="permit-status" class="muted" role="status"></p>
+          <div id="permit-results" class="stack permit-choices" hidden></div>
+        </div>
+        <div id="selected-permit" class="selected-park" hidden>
+          <div><strong id="selected-permit-name"></strong><p id="selected-permit-detail" class="muted"></p></div>
+          <button id="change-permit" type="button">Change</button>
+        </div>
+        <div id="permit-division-picker" class="form-section" role="group" aria-labelledby="permit-division-label" hidden>
+          <h3 id="permit-division-label">Trailheads / divisions</h3>
+          <p id="permit-division-status" class="muted" role="status"></p>
+          <div id="permit-division-options" class="permit-choices"></div>
+        </div>
+        <details id="manual-permit">
+          <summary>Enter permit and division IDs manually</summary>
+          <div class="form-section">
+            <label>Permit ID or Recreation.gov URL<input id="permit-id" type="text" placeholder="e.g. 233262" autocomplete="off"></label>
+            <label>Division IDs (optional)<input id="division-ids" type="text" placeholder="e.g. 123, 456" aria-describedby="division-hint" autocomplete="off"></label>
+            <p class="muted" id="division-hint">Separate IDs with commas. Leave blank to watch all divisions.</p>
+          </div>
+        </details>
+        <label for="group-size">Group size</label>
+        <div class="stepper">
+          <button id="fewer-people" type="button" aria-label="Decrease group size">−</button>
+          <input id="group-size" type="number" min="1" step="1" inputmode="numeric" value="1" required>
+          <button id="more-people" type="button" aria-label="Increase group size">+</button>
+        </div>
+        <label class="option"><span>Weekends only<span class="muted">Watch Friday and Saturday permit start dates.</span></span><input id="permit-weekends" type="checkbox"></label>
       </div>
       <div class="panel form-section">
         <h3><svg class="icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><use href="#icon-calendar"/></svg> Dates</h3>
@@ -421,6 +457,7 @@
   const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   let searches = [], archives = [], filter = 'all', kind = 'campground', selected = null, autoName = '';
   let demo = false, loaded = false, busy = false, lookupTimer, lookupVersion = 0, toastTimer, pendingDelete;
+  let permitRegion = '', permitTimer, permitVersion = 0, divisionVersion = 0, selectedPermit = null;
   let favorites = [], weeks = 4, radarVersion = 0, radarView = 'combined', radarData, radarDate = '';
   let favoriteTimer, favoriteVersion = 0, favoriteOptions = [], favoriteAlertsEnabled = false;
   const selectedFavorites = new Map();
@@ -696,6 +733,105 @@
     return value.match(url)?.[1];
   }
 
+  function permitDetails(permit) {
+    const ids = 'Permit #' + permit.permit_id + (permit.division_id ? ' · Division #' + permit.division_id : '');
+    return [permit.trailhead, permit.division_name !== permit.trailhead && permit.division_name, ids].filter(Boolean).join(' · ');
+  }
+
+  function lookupPermits() {
+    clearTimeout(permitTimer);
+    const version = ++permitVersion;
+    const q = get('permit-query').value.trim(), status = get('permit-status'), results = get('permit-results');
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = 'Finding permits…';
+    permitTimer = setTimeout(async () => {
+      try {
+        const response = await api('permits', undefined, {q, region: permitRegion});
+        if (version !== permitVersion) return;
+        for (const permit of response.results) {
+          const row = button(undefined, () => selectPermit(permit), 'result');
+          const title = element('div');
+          title.append(element('strong', permit.name), element('span', permitDetails(permit), 'muted'));
+          row.append(title);
+          if (permit.region) row.append(element('span', permit.region, 'chip'));
+          results.append(row);
+        }
+        results.hidden = !response.results.length;
+        status.textContent = response.results.length ? 'Choose an objective or permit.' :
+          'No matching permits. Try another search or enter IDs manually.';
+      } catch (error) {
+        if (version === permitVersion) status.textContent = error.message;
+      }
+    }, q ? 200 : 0);
+  }
+
+  function divisionIds() {
+    const value = get('division-ids').value.trim();
+    return value ? value.split(',').map((id) => id.trim()) : [];
+  }
+
+  function syncDivisionOptions() {
+    const ids = new Set(divisionIds());
+    for (const option of get('permit-division-options').querySelectorAll('input')) {
+      option.checked = ids.has(option.value);
+    }
+  }
+
+  async function selectPermit(permit) {
+    selectedPermit = permit;
+    permitInput.value = permit.permit_id;
+    get('division-ids').value = permit.division_id || '';
+    get('permit-lookup').hidden = true;
+    get('selected-permit').hidden = false;
+    get('selected-permit-name').textContent = permit.name;
+    get('selected-permit-detail').textContent = permitDetails(permit);
+    get('manual-permit').open = false;
+    get('permit-division-picker').hidden = false;
+    setAutoName(permit.name);
+    get('change-permit').focus();
+    const version = ++divisionVersion;
+    const status = get('permit-division-status'), options = get('permit-division-options');
+    status.textContent = 'Loading trailheads…';
+    options.replaceChildren();
+    const permitDivisions = permit.division_id ? [{id: permit.division_id, name: permit.division_name}] : [];
+    try {
+      const response = await api('permit_divisions', undefined, {permit_id: permit.permit_id});
+      if (version !== divisionVersion) return;
+      for (const division of response.divisions) {
+        if (!permitDivisions.some(({id}) => id === division.id)) permitDivisions.push(division);
+      }
+      status.textContent = permitDivisions.length ? 'Choose one or more trailheads, or leave all unchecked to watch every division.' :
+        'No divisions listed. Enter IDs manually if needed.';
+    } catch (error) {
+      if (version !== divisionVersion) return;
+      status.textContent = error.message + ' You can still enter division IDs manually.';
+    }
+    for (const {id, name} of permitDivisions) {
+      const label = element('label');
+      const box = element('input');
+      box.type = 'checkbox';
+      box.value = id;
+      box.addEventListener('change', () => {
+        const ids = new Set(divisionIds());
+        if (box.checked) ids.add(id);
+        else ids.delete(id);
+        get('division-ids').value = [...ids].join(', ');
+      });
+      label.append(box, element('span', name + ' · #' + id));
+      options.append(label);
+    }
+    syncDivisionOptions();
+  }
+
+  function clearPermitSelection() {
+    ++divisionVersion;
+    selectedPermit = null;
+    get('selected-permit').hidden = true;
+    get('permit-division-picker').hidden = true;
+    get('permit-lookup').hidden = false;
+  }
+
   function lookupStatus(text, searching = false) {
     get('campground-status').textContent = text;
     get('lookup-spinner').hidden = !searching;
@@ -852,16 +988,49 @@
     show('new', true);
   }
 
-  async function refreshRadar() {
-    const version = ++radarVersion;
-    const start = today();
+  function radarRange(start, count, weekendsOnly) {
+    return {
+      start_date: start, end_date: iso(Date.parse(start) + count * 7 * day),
+      weekends_only: String(weekendsOnly),
+    };
+  }
+
+  function filterRadarResult(result, range) {
+    const includes = (date) => date >= range.start_date && date < range.end_date &&
+      (range.weekends_only === 'false' || [5, 6].includes(new Date(date).getUTCDay()));
+    const sites = [];
+    for (const site of result.sites) {
+      const dates = site.available_dates.filter(includes);
+      if (!dates.length) continue;
+      const stretches = [];
+      for (const date of dates) {
+        const end = iso(Date.parse(date) + day);
+        const previous = stretches.at(-1);
+        if (previous?.end === date) previous.end = end;
+        else stretches.push({start: date, end});
+      }
+      sites.push({...site, available_dates: dates, stretches});
+    }
+    sites.sort((a, b) => b.available_dates.length - a.available_dates.length || a.site_id.localeCompare(b.site_id));
+    return {
+      ...result, ...range, sites, total_open_sites: sites.length,
+      days: result.days.filter(({date}) => includes(date)),
+    };
+  }
+
+  async function refreshRadar(force = false) {
+    const favoriteIds = JSON.stringify(favorites.map(({id}) => id).sort());
+    if (!force && radarData?.favoriteIds === favoriteIds && weeks <= radarData.fetchedWeeks) {
+      renderRadar();
+      return;
+    }
+    const version = ++radarVersion, start = today();
     const range = {
-      start_date: start, end_date: iso(Date.parse(start) + weeks * 7 * day),
-      weekends_only: String(get('radar-weekends').checked),
+      ...radarRange(start, weeks, false),
       include_all_sites: 'true',
     };
     const jobs = favorites.map((park) => ({park}));
-    radarData = {range, jobs, pending: Boolean(jobs.length)};
+    radarData = {start, fetchedWeeks: weeks, favoriteIds, jobs, pending: Boolean(jobs.length)};
     radarDate = '';
     renderRadar();
     const fetchJob = async (job) => {
@@ -882,10 +1051,10 @@
 
   function renderRadar() {
     if (!radarData) return;
-    const {range, jobs, pending} = radarData;
+    const {start, jobs: rawJobs, pending} = radarData;
     const radar = get('radar');
     radar.replaceChildren();
-    if (!jobs.length) {
+    if (!rawJobs.length) {
       const empty = element('article', undefined, 'panel empty');
       empty.append(element('h3', 'No favorite places yet'),
         element('p', 'Add a favorite campground to start seeing open sites here.', 'muted'),
@@ -897,6 +1066,8 @@
       radar.append(element('p', 'Checking favorite campgrounds…', 'muted'));
       return;
     }
+    const range = radarRange(start, weeks, get('radar-weekends').checked);
+    const jobs = rawJobs.map((job) => job.result ? {...job, result: filterRadarResult(job.result, range)} : job);
     if (radarView === 'combined') {
       renderCombined(radar, range, jobs);
       return;
@@ -914,7 +1085,7 @@
       actions.append(button('Watch', () => watchPark(park)),
         button('Remove favorite', () => updateFavorites({action: 'remove', park_id: park.id}), 'danger-text'));
       card.append(top, actions);
-      if (error) card.append(element('p', error, 'muted'), button('Retry availability', refreshRadar));
+      if (error) card.append(element('p', error, 'muted'), button('Retry availability', () => refreshRadar(true)));
       else card.append(availabilityPanel(result, true));
       radar.append(card);
     }
@@ -925,7 +1096,7 @@
     if (unavailable.length) {
       const warning = element('div', undefined, 'panel stack');
       warning.append(element('p', 'Could not check: ' + unavailable.map(({park}) => park.name).join(', ') + '.', 'muted'),
-        button('Retry availability', refreshRadar));
+        button('Retry availability', () => refreshRadar(true)));
       radar.append(warning);
       if (unavailable.length === jobs.length) return;
     }
@@ -1218,6 +1389,7 @@
   }
 
   function setKind(value) {
+    const previous = kind;
     kind = value;
     const permit = kind === 'permit';
     for (const control of form.querySelectorAll('[data-kind]')) {
@@ -1226,13 +1398,13 @@
     get('permit-fields').hidden = !permit;
     get('campground-fields').hidden = permit;
     get('campground-options').hidden = permit;
-    permitInput.required = permit;
     get('group-size').disabled = !permit;
     nights.disabled = permit;
     get('start-label').textContent = permit ? 'Start date' : 'Check-in';
     get('end-label').textContent = permit ? 'End date' : 'Check-out';
     const id = directId(permitInput.value.trim(), 'permit');
-    setAutoName(permit ? (id ? 'Permit #' + id : '') : selected?.name || '');
+    setAutoName(permit ? selectedPermit?.name || (id ? 'Permit #' + id : '') : selected?.name || '');
+    if (permit && previous !== kind && !selectedPermit && loaded) lookupPermits();
     notice('form-error');
     const preset = presets.find((control) => control.getAttribute('aria-pressed') === 'true');
     if (preset) setPreset(preset.dataset.preset);
@@ -1242,10 +1414,38 @@
   campground.addEventListener('input', lookup);
   get('clear-campground').addEventListener('click', () => clearCampground());
   get('change-park').addEventListener('click', () => clearCampground());
+  get('permit-query').addEventListener('input', lookupPermits);
+  for (const control of form.querySelectorAll('[data-permit-region]')) {
+    control.addEventListener('click', () => {
+      permitRegion = control.dataset.permitRegion;
+      for (const option of form.querySelectorAll('[data-permit-region]')) {
+        option.setAttribute('aria-pressed', option === control);
+      }
+      lookupPermits();
+    });
+  }
+  get('change-permit').addEventListener('click', () => {
+    clearPermitSelection();
+    permitInput.value = '';
+    get('division-ids').value = '';
+    setAutoName('');
+    get('permit-query').focus();
+  });
   permitInput.addEventListener('input', () => {
+    if (selectedPermit) {
+      clearPermitSelection();
+      get('division-ids').value = '';
+    }
     const id = directId(permitInput.value.trim(), 'permit');
     setAutoName(id ? 'Permit #' + id : '');
   });
+  get('division-ids').addEventListener('input', syncDivisionOptions);
+  for (const [id, delta] of [['fewer-people', -1], ['more-people', 1]]) {
+    get(id).addEventListener('click', () => {
+      const group = get('group-size');
+      group.value = Math.max(1, Math.trunc(Number(group.value) || 1) + delta);
+    });
+  }
   for (const control of form.querySelectorAll('[data-kind]')) {
     control.addEventListener('click', () => setKind(control.dataset.kind));
   }
@@ -1289,7 +1489,7 @@
     updateFavorites({action: 'add_many', parks: [...selectedFavorites.values()]}));
   get('favorite-done').addEventListener('click', () => openFavoritePicker(false));
   get('favorite-alerts').addEventListener('change', updateFavoriteAlerts);
-  get('radar-weekends').addEventListener('change', () => { if (loaded) refreshRadar(); });
+  get('radar-weekends').addEventListener('change', renderRadar);
   for (const control of document.querySelectorAll('[data-weeks]')) {
     control.addEventListener('click', () => {
       const selectedWeeks = Number(control.dataset.weeks);
@@ -1343,18 +1543,19 @@
     const common = { name: nameInput.value, start_date: start.value, end_date: end.value };
     if (kind === 'permit') {
       if (!directId(permitInput.value.trim(), 'permit')) {
+        get('manual-permit').open = true;
         permitInput.focus();
         throw new Error('Use a numeric permit ID or Recreation.gov permit URL.');
       }
-      const divisions = get('division-ids').value.trim();
-      const divisionIds = divisions ? divisions.split(',').map((value) => value.trim()) : [];
-      if (divisionIds.some((value) => !/^[0-9]+$/.test(value))) {
+      const ids = divisionIds();
+      if (ids.some((value) => !/^[0-9]+$/.test(value))) {
+        get('manual-permit').open = true;
         get('division-ids').focus();
         throw new Error('Enter numeric division IDs separated by commas.');
       }
       return {
-        ...common, search_type: 'permit', permit_id: permitInput.value.trim(), division_ids: divisionIds,
-        group_size: Number(get('group-size').value || 1),
+        ...common, search_type: 'permit', permit_id: permitInput.value.trim(), division_ids: ids,
+        group_size: Number(get('group-size').value), weekends_only: get('permit-weekends').checked,
       };
     }
     const parkId = selected?.id || directId(campground.value.trim(), 'campground');
@@ -1382,6 +1583,8 @@
       calendarMonth = undefined;
       pickingEnd = false;
       clearCampground(false);
+      clearPermitSelection();
+      get('manual-permit').open = false;
       for (const control of presets) control.setAttribute('aria-pressed', false);
       setKind('campground');
       filter = 'all';
@@ -1406,6 +1609,7 @@
     get('favorite-alerts').checked = favoriteAlertsEnabled;
     if (filter === 'archived' && !archives.length) filter = 'all';
     loaded = true;
+    if (kind === 'permit' && !selectedPermit) lookupPermits();
     render();
   }
 

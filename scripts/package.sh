@@ -26,7 +26,7 @@ package_telegram() {
     rm -f "$DEPLOYMENT_DIR/telegram_bot.zip"
     
     # boto3 is included in the Lambda runtime.
-    zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py mini_app.py mini_app.html
+    zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py mini_app.py mini_app.html sierra_permits.py
     zip -j "$DEPLOYMENT_DIR/telegram_bot.zip" ../campsite_checker/recgov.py
     
     # Check size

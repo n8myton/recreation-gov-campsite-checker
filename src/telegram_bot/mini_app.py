@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
 
 import recgov
+from sierra_permits import fetch_permit_divisions, parse_permit_input, search_permits
 
 
 RECREATION_URL = "https://www.recreation.gov"
@@ -76,21 +77,6 @@ def campground_id(value):
         return value
     match = re.fullmatch(
         r"(?:https?://)?(?:www\.)?recreation\.gov/camping/campgrounds/([0-9]+)/?(?:[?#].*)?",
-        value, re.IGNORECASE,
-    )
-    return match[1] if match else None
-
-
-def parse_permit_input(value):
-    if type(value) is int:
-        value = str(value)
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    if re.fullmatch(r"[0-9]+", value):
-        return value
-    match = re.fullmatch(
-        r"(?:https?://)?(?:www\.)?recreation\.gov/permits/([0-9]+)(?:[/?#]\S*)?",
         value, re.IGNORECASE,
     )
     return match[1] if match else None
@@ -407,12 +393,16 @@ def new_search(data, name):
         group_size = data.get("group_size", 1)
         if type(group_size) is not int or group_size < 1:
             raise ValueError("Group size must be a positive whole number.")
+        weekends_only = data.get("weekends_only", False)
+        if type(weekends_only) is not bool:
+            raise ValueError("Weekends only must be true or false.")
         return {
             **common,
             "search_type": "permit",
             "permits": [permit_id],
             "division_ids": division_ids,
             "group_size": group_size,
+            **({"weekends_only": weekends_only} if "weekends_only" in data else {}),
         }
 
     parks = data.get("parks", [data.get("park_id")])
@@ -450,7 +440,8 @@ def new_search(data, name):
 
 def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                             save_config_fn=None, manual_check_fn=None, *,
-                            fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds):
+                            fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds,
+                            find_permits=search_permits, find_permit_divisions=fetch_permit_divisions):
     method, action, query = mini_app_route(event)
     if method == "OPTIONS":
         return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
@@ -463,6 +454,8 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     allowed_methods = {
         "campgrounds": ("GET",),
+        "permits": ("GET",),
+        "permit_divisions": ("GET",),
         "availability": ("GET",),
         "favorites": ("POST",),
         "favorite_alerts": ("POST",),
@@ -496,6 +489,18 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
             return json_response(200, {"results": find_campgrounds(query.get("q") or "")})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return json_response(502, {"error": "Couldn't reach Recreation.gov. Try again shortly."})
+
+    if action in ("permits", "permit_divisions"):
+        if action == "permit_divisions":
+            permit_id = parse_permit_input(query.get("permit_id"))
+            if not permit_id:
+                return json_response(400, {"error": "Use a numeric permit ID or Recreation.gov permit URL."})
+        try:
+            if action == "permits":
+                return json_response(200, {"results": find_permits(query.get("q") or "", region=query.get("region") or "")})
+            return json_response(200, find_permit_divisions(permit_id))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return json_response(502, {"error": "Couldn't load permit details from Recreation.gov. Try again shortly."})
 
     if action == "availability":
         park_id = campground_id(query.get("park_id"))

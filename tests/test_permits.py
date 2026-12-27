@@ -1,12 +1,13 @@
 import io
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
 
 import campsite_handler
 import permits
+import recgov
 import telegram_handler
 from clients.recreation_client import RecreationClient
 
@@ -95,6 +96,45 @@ def test_inyo_partial_month_query_uses_full_leap_year_february(monkeypatch):
     assert get.call_args.kwargs["params"] == {
         "start_date": "2028-02-01", "end_date": "2028-02-29", "commercial_acct": "false",
     }
+
+
+@pytest.mark.parametrize("inyo", [False, True])
+def test_overlapping_permit_searches_share_months_across_divisions_and_id_types(monkeypatch, inyo):
+    cache = {}
+    monkeypatch.setattr(recgov, "_read", cache.get)
+    monkeypatch.setattr(recgov, "_write", cache.__setitem__)
+    responses = [http_response(200, {"name": "Wilderness", "divisions": {"10": {}, "11": {}}})]
+    if inyo:
+        responses.append(http_response(404))
+    for month in range(1, 4):
+        night = f"2027-{month:02}-01"
+        availability = {"10": 1, "11": 3}
+        if inyo:
+            payload = {night: {division: {"quota_usage_by_member_daily": {"remaining": count}}
+                               for division, count in availability.items()}}
+        else:
+            payload = {"availability": {
+                division: {"date_availability": {night + "T00:00:00Z": {"remaining": count}}}
+                for division, count in availability.items()
+            }}
+        responses.append(http_response(200, payload))
+    get = Mock(side_effect=responses)
+    monkeypatch.setattr(RecreationClient._session, "get", get)
+
+    first = permits.check_permit(int(PERMIT_ID), date(2027, 1, 1), date(2027, 2, 1), ["10"])
+    second = permits.check_permit(PERMIT_ID, datetime(2027, 2, 1), datetime(2027, 3, 1), ["11"])
+    assert first[2] == {"10": {"2027-01-01": 1, "2027-02-01": 1}}
+    assert second[2] == {"11": {"2027-02-01": 3, "2027-03-01": 3}}
+    month_calls = get.call_args_list[2 if inyo else 1:]
+    endpoint = "permitinyo/445859/availabilityv2" if inyo else "permits/445859/availability/month"
+    assert [call.args[0] for call in month_calls] == [f"https://www.recreation.gov/api/{endpoint}"] * 3
+    assert [call.kwargs["params"]["start_date"][:10] for call in month_calls] == [
+        "2027-01-01", "2027-02-01", "2027-03-01",
+    ]
+
+    RecreationClient.clear_cache()
+    assert permits.check_permit(int(PERMIT_ID), date(2027, 2, 1), date(2027, 3, 1), ["11"]) == second
+    assert get.call_count == len(responses)
 
 
 def test_inyo_month_error_does_not_return_partial_availability(monkeypatch):
