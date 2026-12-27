@@ -406,13 +406,11 @@ def test_settings_defaults_and_partial_updates(app):
     response = request("POST", "settings", {
         "theme": "dark", "quiet_hours": {"enabled": False}, "default_group_size": 4,
         "notifications": {"api_alerts": False},
-        "permit_reminders": {"weekends": True, "date": "2026-01-02", "permit_id": "445860"},
     })
     settings = json.loads(response["body"])["settings"]
     assert response["statusCode"] == 200
     assert settings == {"theme": "dark", "quiet_hours": {"enabled": False, "start_hour": 23, "end_hour": 6},
-                        "default_group_size": 4, "notifications": {"api_alerts": False, "error_alerts": True},
-                        "permit_reminders": {"weekends": True, "date": "2026-01-02", "permit_id": "445860"}}
+                        "default_group_size": 4, "notifications": {"api_alerts": False, "error_alerts": True}}
     assert storage["settings"] == settings and storage["searches"] == []
     save.return_value = False
     save.side_effect = None
@@ -423,9 +421,6 @@ def test_settings_defaults_and_partial_updates(app):
     {"theme": "blue"}, {"default_group_size": True}, {"default_group_size": 0},
     {"quiet_hours": {"start_hour": 24}}, {"quiet_hours": "off"},
     {"notifications": {"error_alerts": 1}}, {"wrong": True},
-    {"permit_reminders": {"date": "2026-01-01", "permit_id": "445860"}},
-    {"permit_reminders": {"date": "2026-01-02"}},
-    {"permit_reminders": {"permit_id": "https://example.com/permits/445860"}},
 ])
 def test_settings_reject_invalid_updates(app, patch):
     request, _, save, *_ = app

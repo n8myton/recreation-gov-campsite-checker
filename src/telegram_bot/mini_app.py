@@ -29,7 +29,6 @@ SETTINGS_DEFAULTS = {
     "quiet_hours": {"enabled": True, "start_hour": recgov.QUIET_START_HOUR, "end_hour": recgov.QUIET_END_HOUR},
     "default_group_size": 2,
     "notifications": {"api_alerts": True, "error_alerts": True},
-    "permit_reminders": {"weekends": False, "date": None, "permit_id": None},
 }
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
@@ -575,7 +574,7 @@ def change_settings(settings, data):
     if data.keys() - SETTINGS_DEFAULTS.keys():
         raise ValueError("Unknown setting.")
     updated = {**settings}
-    for key in ("quiet_hours", "notifications", "permit_reminders"):
+    for key in ("quiet_hours", "notifications"):
         if key in data:
             fields = data[key]
             if not isinstance(fields, dict) or fields.keys() - SETTINGS_DEFAULTS[key].keys():
@@ -596,22 +595,6 @@ def change_settings(settings, data):
         raise ValueError("Quiet hours must use whole hours from 0 to 23.")
     if any(type(value) is not bool for value in updated["notifications"].values()):
         raise ValueError("Notification preferences must be on or off.")
-    reminder = updated["permit_reminders"]
-    if type(reminder["weekends"]) is not bool:
-        raise ValueError("Weekend permit reminders must be on or off.")
-    if reminder["date"] is not None and "permit_reminders" in data and "date" in data["permit_reminders"]:
-        try:
-            day = date.fromisoformat(reminder["date"])
-            if reminder["date"] != day.isoformat() or day <= recgov.today():
-                raise ValueError
-        except (TypeError, ValueError):
-            raise ValueError("Choose a future reminder date.") from None
-    if reminder["permit_id"] is not None:
-        reminder["permit_id"] = parse_permit_input(reminder["permit_id"])
-        if not reminder["permit_id"]:
-            raise ValueError("Choose a permit for the reminder.")
-    if reminder["date"] and not reminder["permit_id"]:
-        raise ValueError("Choose a permit for the reminder.")
     return updated
 
 

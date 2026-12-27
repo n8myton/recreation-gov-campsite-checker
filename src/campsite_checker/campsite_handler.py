@@ -17,7 +17,6 @@ import re
 
 import recgov
 from notification_history import load_notifications, notification_entry, record_notification
-from botocore.exceptions import ClientError
 
 LOG = logging.getLogger(__name__)
 
@@ -99,8 +98,6 @@ def get_all_user_configs(bucket_name):
                 if config and (
                     config.get("searches") or build_favorite_weekend_search(config)
                     or build_favorite_permit_weekend_searches(config)
-                    or any(config.get("settings", {}).get("permit_reminders", {}).get(key)
-                           for key in ("weekends", "date"))
                 ):
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
@@ -916,55 +913,6 @@ def handle_manual_check(event, context):
             "body": json.dumps({"error": str(e)})
         }
 
-def send_planned_permit_reminders(bucket, config):
-    preferences = config.get("settings", {}).get("permit_reminders", {})
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    if not preferences or not token or not config.get("notification_settings", {}).get("telegram_enabled", True):
-        return 0
-    now = recgov.now()
-    if now.hour < 7:
-        return 0
-    today = now.date()
-    user_id = config["_user_id"]
-    reminders = []
-    permit_id = preferences.get("permit_id")
-    if preferences.get("date") == today.isoformat() and permit_id and str(permit_id).isdigit():
-        reminders.append(("date", "Planned permit reminder",
-                          f"Today is your planned day to look for a permit.\nhttps://www.recreation.gov/permits/{permit_id}"))
-    if preferences.get("weekends") and today.weekday() == 3:
-        links = dict.fromkeys(f"https://www.recreation.gov/permits/{permit['permit_id']}"
-                              for permit in config.get("favorite_permits", []) if str(permit.get("permit_id", "")).isdigit())
-        reminders.append(("weekend", "Weekend permit reminder",
-                          "Planning a trip this weekend? Check for permits before you go.\n"
-                          + "\n".join(links or ["https://www.recreation.gov/"])))
-    if not reminders:
-        return 0
-    s3 = boto3.client("s3")
-    sent = 0
-    for kind, title, message in reminders:
-        key = f"users/permit-reminders/{user_id}/{today}/{kind}"
-        try:
-            s3.put_object(Bucket=bucket, Key=key, Body=b"", IfNoneMatch="*")
-        except ClientError as error:
-            if error.response["Error"]["Code"] not in ("PreconditionFailed", "412"):
-                LOG.warning("Could not claim permit reminder: %s", type(error).__name__)
-            continue
-        delivered = False
-        try:
-            delivered = bool((send_telegram_notification(token, user_id, message) or {}).get("ok"))
-        except Exception as error:
-            LOG.warning("Could not send permit reminder: %s", type(error).__name__)
-        if not delivered:
-            try:
-                s3.delete_object(Bucket=bucket, Key=key)
-            except Exception as error:
-                LOG.warning("Could not release permit reminder claim: %s", type(error).__name__)
-            continue
-        record_delivered_notification(user_id, "reminder", title, message)
-        sent += 1
-    return sent
-
-
 def campsite_checker_handler(event, context):
     """
     Main Campsite Checker Lambda handler
@@ -1045,7 +993,6 @@ def campsite_checker_handler(event, context):
             }
         
         for user_config in active_configs:
-            notifications_sent += send_planned_permit_reminders(bucket_name, user_config)
             user_id = user_config.get('_user_id', 'unknown')
             has_expired_searches = bool(archive_expired_searches(user_config))
 

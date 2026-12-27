@@ -109,9 +109,9 @@ def main():
          "timestamp": datetime.fromtimestamp(time.time() - 3600, timezone.utc).isoformat(),
          "message": "A Friday + Saturday campsite just opened at Upper Pines.",
          "url": "https://www.recreation.gov/camping/campgrounds/232447"},
-        {"type": "reminder", "title": "Weekend permit reminder",
+        {"type": "permit", "title": "Mt. Whitney permit opening",
          "timestamp": datetime.fromtimestamp(time.time() - 86400, timezone.utc).isoformat(),
-         "message": "Planning a trip this weekend? Check for permits before you go.",
+         "message": "A Mt. Whitney permit opening was found for your search.",
          "url": "https://www.recreation.gov/permits/445860"},
     ]
     if args.demo:
@@ -123,7 +123,7 @@ def main():
             "permits": [demo_permits(row[1])[0] for row in (CATALOG[2], CATALOG[6])],
         })
         config["favorite_permit_weekend_alerts"] = PERMIT_ALERT_DEFAULTS.copy()
-        config["settings"] = {"default_group_size": 3, "permit_reminders": {"weekends": True}}
+        config["settings"] = {"default_group_size": 3}
         today = date.today()
         samples = [
             ("Upper Pines Campground", "232447", 14, 16, True),

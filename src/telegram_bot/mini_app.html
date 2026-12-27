@@ -604,14 +604,6 @@
         <p class="muted">Throttling (429) and blocks (403) always appear in Activity while a backoff is active.</p>
         <label class="option">Search error alerts <input id="error-alerts" type="checkbox" role="switch"></label>
       </section>
-      <section class="panel form-section">
-        <h3>Permit reminders</h3>
-        <label class="option">Thursday reminder for the weekend <input id="reminder-weekends" type="checkbox" role="switch"></label>
-        <p class="muted">Off by default. Sends at or after 7 a.m. Pacific, outside your quiet hours.</p>
-        <label>Plan a one-time reminder<input id="reminder-date" type="date"></label>
-        <label>Permit ID or Recreation.gov URL<input id="reminder-permit" type="text" placeholder="e.g. 445860"></label>
-        <div class="radar-actions"><button id="save-reminder" type="button">Save reminder</button><button id="clear-reminder" type="button">Clear date</button></div>
-      </section>
     </fieldset>
   </section>
   <dialog id="edit-dialog" class="panel" aria-labelledby="edit-title">
@@ -923,10 +915,6 @@
     get('default-group').value = settings.default_group_size;
     get('api-alerts').checked = settings.notifications.api_alerts;
     get('error-alerts').checked = settings.notifications.error_alerts;
-    get('reminder-weekends').checked = settings.permit_reminders.weekends;
-    get('reminder-date').min = iso(Date.parse(today()) + day);
-    get('reminder-date').value = settings.permit_reminders.date || '';
-    get('reminder-permit').value = settings.permit_reminders.permit_id || '';
   }
 
   async function saveSettings(patch) {
@@ -2491,19 +2479,13 @@
   for (const [id, section, key] of [
     ['quiet-enabled', 'quiet_hours', 'enabled'], ['quiet-start', 'quiet_hours', 'start_hour'],
     ['quiet-end', 'quiet_hours', 'end_hour'], ['api-alerts', 'notifications', 'api_alerts'],
-    ['error-alerts', 'notifications', 'error_alerts'], ['reminder-weekends', 'permit_reminders', 'weekends'],
+    ['error-alerts', 'notifications', 'error_alerts'],
   ]) {
     get(id).addEventListener('change', ({target}) => saveSettings({
       [section]: {[key]: target.type === 'checkbox' ? target.checked : Number(target.value)},
     }));
   }
   get('default-group').addEventListener('change', ({target}) => saveSettings({default_group_size: Number(target.value)}));
-  get('save-reminder').addEventListener('click', () => {
-    const date = get('reminder-date').value;
-    if (!date) return notice('settings-error', 'Choose a future reminder date.');
-    saveSettings({permit_reminders: {date, permit_id: get('reminder-permit').value.trim()}});
-  });
-  get('clear-reminder').addEventListener('click', () => saveSettings({permit_reminders: {date: null, permit_id: null}}));
   get('favorite-add').addEventListener('click', () => openFavoritePicker(get('favorite-picker').hidden));
   get('favorite-query').addEventListener('input', lookupFavorite);
   get('favorite-submit').addEventListener('click', () =>
