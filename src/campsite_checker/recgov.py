@@ -238,13 +238,16 @@ def record_response(status, retry_after=None):
         state = _backoff_state()
         current = time.time()
         if status == 200:
-            # A request sent before a block started must not lift it.
-            if current >= state.get("until", 0) and (
-                state.get("status") or current - state.get("last_ok_at", 0) >= BROWSE_TTL or "last_ok_at" not in state
-            ):
-                _backoff = {"last_ok_at": current}
-                if "last_error_at" in state:
-                    _backoff["last_error_at"] = state["last_error_at"]
+            stored = _read(BACKOFF_KEY)
+            if isinstance(stored, dict):
+                state = _backoff = stored
+            active = current < state.get("until", 0)
+            if (not active and state.get("status")
+                or "last_ok_at" not in state or current - state["last_ok_at"] >= BROWSE_TTL):
+                _backoff = state.copy() if active else {
+                    key: state[key] for key in ("last_error_at",) if key in state
+                }
+                _backoff["last_ok_at"] = current
                 _write(BACKOFF_KEY, _backoff)
             return
         # Requests already in flight when a block starts don't lengthen it.

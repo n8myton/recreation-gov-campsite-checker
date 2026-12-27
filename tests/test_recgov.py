@@ -155,7 +155,9 @@ def test_429_backs_off_doubles_and_resets(s3, clock, upstream):
         with pytest.raises(recgov.Blocked):
             RecreationClient.get_availability("456", MARCH)
         recgov.record_response(200)
-        assert json.loads(s3.objects["users/_recgov/backoff.json"]) == state
+        assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {
+            **state, "last_ok_at": clock.now,
+        }
         clock.now = state["until"]
     assert waits == [300, 600, 1200]
     assert upstream.call_count == 3
@@ -165,6 +167,18 @@ def test_429_backs_off_doubles_and_resets(s3, clock, upstream):
     recovered = json.loads(s3.objects["users/_recgov/backoff.json"])
     assert "status" not in recovered
     assert recovered["last_ok_at"] == clock.now
+
+
+def test_success_refreshes_shared_backoff_before_updating_health(s3, clock):
+    recgov.record_response(200)
+    remote = {"status": 429, "until": clock.now + 900, "failures": 3,
+              "last_error_at": clock.now + 1, "notified": True}
+    s3.objects["users/_recgov/backoff.json"] = json.dumps(remote).encode()
+    clock.now += 2
+    recgov.record_response(200)
+    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {**remote, "last_ok_at": clock.now}
+    with pytest.raises(recgov.Blocked):
+        recgov.before_request()
 
 
 def test_retry_after_is_honored(s3, clock, upstream):
