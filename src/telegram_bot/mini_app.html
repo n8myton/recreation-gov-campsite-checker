@@ -231,7 +231,6 @@
     .permit-calendar-tools label { flex: 1 1 5.5rem; font-size: .75rem; gap: 2px; }
     .permit-calendar-tools select { width: 100%; padding-inline: var(--space-2); font-size: .8rem; }
     .permit-calendar-tools .track-dock:not(.is-pinned) button { min-height: var(--touch); }
-    .permit-month-note { grid-column: 1 / -1; margin-block: 4px; }
     .browse-results { max-height: 13rem; overflow: auto; }
     #settings-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
     .track-dock:not(.is-pinned) { background: transparent; padding: 0; border: 0; }
@@ -422,10 +421,11 @@
         </div>
         <p id="permit-calendar-selection" class="chip date-pill" aria-live="polite">Choose dates</p>
         <div id="permit-calendar-days" class="day-grid" aria-label="Permit calendar dates"></div>
-        <div id="permit-month-note" class="permit-month-note">
+        <div id="permit-month-note">
           <p id="permit-calendar-status" class="muted" role="status"></p>
           <button id="permit-calendar-retry" type="button" class="secondary" hidden>Retry availability</button>
         </div>
+        <div id="permit-calendar-later-days" class="day-grid" aria-label="Later permit calendar dates" hidden></div>
         <p id="explore-permit-detail" class="muted"></p>
       </section>
       <section id="permit-weekend-settings" class="alert-card" aria-label="Permit weekend alerts">
@@ -2111,12 +2111,13 @@
       permitPickingEnd = true;
     }
     renderPermitCalendar();
-    get('permit-calendar-days').querySelector('[data-date="' + value + '"]')?.focus();
+    get('permit-calendar-panel').querySelector('[data-date="' + value + '"]')?.focus();
   }
 
   function renderPermitCalendar() {
     const current = today();
-    const grid = get('permit-calendar-days');
+    const firstGrid = get('permit-calendar-days');
+    const laterGrid = get('permit-calendar-later-days');
     const counts = new Map(permitAvailability?.days.map(({date, open_count}) => [date, open_count]));
     const firstMonth = monthAt(Date.parse(current));
     const horizon = Number(get('permit-horizon').value);
@@ -2124,17 +2125,20 @@
       ? (permitAvailability.total_open_days ? quantity(permitAvailability.total_open_days, 'open date') :
           'No openings in this range for this group size.')
       : 'Checking availability…');
-    grid.classList.toggle('is-loading', !permitAvailability && !permitAvailabilityError);
-    grid.setAttribute('aria-busy', !permitAvailability && !permitAvailabilityError);
+    for (const grid of [firstGrid, laterGrid]) {
+      grid.classList.toggle('is-loading', !permitAvailability && !permitAvailabilityError);
+      grid.setAttribute('aria-busy', !permitAvailability && !permitAvailabilityError);
+      grid.replaceChildren();
+    }
+    laterGrid.hidden = horizon === 1;
     get('permit-calendar-retry').hidden = !permitAvailabilityError;
     get('permit-calendar-selection').textContent = !permitRangeStart ? 'Choose the first date to track' :
       permitRangeStart === permitRangeEnd
         ? dateFormat.format(Date.parse(permitRangeStart)) + (permitPickingEnd ? ' · Pick an end date or track one day' : '')
         : dateFormat.format(Date.parse(permitRangeStart)) + ' – ' + dateFormat.format(Date.parse(permitRangeEnd));
     get('track-permit-dates').textContent = permitRangeStart ? 'Track these dates' : 'Track';
-    const monthNote = get('permit-month-note');
-    grid.replaceChildren();
     for (let offset = 0; offset < horizon; offset++) {
+      const grid = offset ? laterGrid : firstGrid;
       const month = monthAt(firstMonth, offset);
       const heading = element('strong', monthFormat.format(month));
       heading.style.gridColumn = '1 / -1';
@@ -2154,9 +2158,6 @@
         dayButton.setAttribute('aria-label', dateWithYear.format(stamp) +
           (count === undefined ? ', availability unknown' : ', ' + quantity(count, 'matching trailhead')));
         grid.append(dayButton);
-      }
-      if (offset === 0) {
-        grid.append(monthNote);
       }
     }
     syncTelegram();
