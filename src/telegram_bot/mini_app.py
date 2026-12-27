@@ -545,8 +545,11 @@ def updated_search(existing, data, name):
     if editable["search_type"] == "permit":
         permits = existing.get("permits") or existing.get("parks") or []
         editable.setdefault("permit_id", permits[0] if permits else None)
-    elif "park_id" in data and "parks" not in data:
-        editable.pop("parks", None)
+    else:
+        if "park_id" in data and "parks" not in data:
+            editable.pop("parks", None)
+        if "nights" in data and data["nights"] in (None, ""):
+            editable.pop("nights")
     validated = new_search(editable, name, existing_start_date=existing.get("start_date"))
     for field in ("enabled", "created_at", "priority", "campsite_type", "campsite_ids"):
         if field in existing:

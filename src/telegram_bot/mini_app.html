@@ -2032,7 +2032,7 @@
     return {
       ...common, parks, weekends_only: weekends.checked,
       allow_mixed_sites: get('allow-mixed-sites').checked,
-      ...(nights.value ? { nights: Number(nights.value) } : {}),
+      ...(nights.value ? { nights: Number(nights.value) } : editing ? { nights: null } : {}),
     };
   }
 

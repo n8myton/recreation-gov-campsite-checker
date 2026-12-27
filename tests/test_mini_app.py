@@ -139,7 +139,7 @@ def test_search_form_builds_campground_and_permit_payloads(app):
       const controls = {'allow-mixed-sites': {checked: true}, 'group-size': {value: '3'},
         'permit-weekends': {checked: false}, 'manual-permit': {}, 'division-ids': {focus() {}}};
       const get = (id) => controls[id];
-      let kind = 'campground', ids = ['8561', '8562'];
+      let kind = 'campground', ids = ['8561', '8562'], editing;
       const divisionIds = () => ids;
     """ + direct_id + payload + """
       assert.throws(searchPayload, /Select a campground/);
@@ -148,6 +148,10 @@ def test_search_form_builds_campground_and_permit_payloads(app):
       campground.value = 'https://www.recreation.gov/camping/campgrounds/232471';
       assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
         parks: ['232471', '232447'], weekends_only: true, allow_mixed_sites: true, nights: 2});
+      nights.value = '';
+      assert.equal(Object.hasOwn(searchPayload(), 'nights'), false);
+      editing = {name: 'Weekend'};
+      assert.equal(searchPayload().nights, null);
       kind = 'permit';
       assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
         search_type: 'permit', permit_id: '445856', division_ids: ['8561', '8562'], group_size: 3, weekends_only: false});
@@ -451,6 +455,24 @@ def test_update_campground_search(app, valid_search):
     assert json.loads(fallback["body"])["search"]["parks"] == ["42"]
     assert storage["searches"][0]["created_at"] == existing["created_at"]
     assert save.call_count == 2
+
+
+@pytest.mark.parametrize("cleared_nights", [None, ""])
+@pytest.mark.parametrize("days, weekends_only, expected_nights", [
+    (1, False, 1), (5, False, 5), (1, True, 1), (5, True, 2),
+])
+def test_update_resets_cleared_nights(app, valid_search, cleared_nights, days, weekends_only, expected_nights):
+    request, _, _, _, storage = app
+    existing = mini_app.new_search({**valid_search, "nights": 3}, valid_search["name"])
+    storage["searches"] = [existing]
+    end = date.fromisoformat(existing["start_date"]) + timedelta(days=days)
+    response = request("POST", "update", {
+        "original_name": existing["name"], "end_date": end.isoformat(),
+        "weekends_only": weekends_only, "nights": cleared_nights,
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"]["nights"] == expected_nights
+    assert storage["searches"][0]["nights"] == expected_nights
 
 
 def test_update_permit_search(app, valid_search):
