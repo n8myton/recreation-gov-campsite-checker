@@ -773,8 +773,16 @@ def handle_manual_check(event, context):
                 "body": json.dumps({"error": "No searches found"})
             }
         
-        archived = archive_expired_searches(user_config)
-        archive_saved = bool(archived and save_user_config(bucket_name, user_id, user_config))
+        archived = []
+        archive_saved = False
+        if any(is_search_expired(search) for search in user_config.get("searches", [])):
+            latest_config = load_user_config(bucket_name, user_id)
+            if latest_config is not None:
+                user_config = latest_config
+                archived = archive_expired_searches(user_config)
+                archive_saved = bool(archived and save_user_config(bucket_name, user_id, user_config))
+            else:
+                archived = archive_expired_searches(user_config)
         if archived:
             if archive_saved:
                 if bot_token and chat_id:

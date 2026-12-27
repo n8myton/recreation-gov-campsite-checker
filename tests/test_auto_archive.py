@@ -230,6 +230,17 @@ def test_manual_handler_archives_before_checking(runtime, has_active):
         assert "No enabled searches remain" in send.call_args.args[2]
 
 
+def test_manual_archive_uses_latest_settings_not_check_payload(runtime):
+    config, s3, park, _ = runtime
+    config["settings"] = {"theme": "light", "notifications": {"api_alerts": False}}
+    submitted = {**config, "settings": {"theme": "dark"}}
+    response = checker.handle_manual_check({"user_id": "42", "user_config": submitted}, None)
+    assert response["statusCode"] == 200
+    park.assert_called_once()
+    assert_config_archived(config, s3)
+    assert json.loads(s3.put_object.call_args.kwargs["Body"])["settings"] == config["settings"]
+
+
 def test_manual_handler_continues_if_archives_cannot_be_saved(runtime):
     _, s3, park, send = runtime
     s3.put_object.side_effect = RuntimeError("S3 unavailable")
