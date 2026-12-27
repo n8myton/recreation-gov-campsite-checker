@@ -225,7 +225,13 @@
     .permit-quick-picks { display: grid; gap: 4px; }
     .permit-quick-picks h3 { font-size: .85rem; }
     .permit-quick-picks .inspect, .permit-quick-picks .remove { font-size: .8rem; }
-    .permit-calendar-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px; }
+    #explore-permit, #permit-explore-content { gap: var(--space-1); }
+    #permit-explore-picker:not([open]), #permit-weekend-settings { order: 1; }
+    .permit-calendar-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
+    .permit-calendar-tools label { flex: 1 1 5.5rem; font-size: .75rem; gap: 2px; }
+    .permit-calendar-tools select { width: 100%; padding-inline: var(--space-2); font-size: .8rem; }
+    .permit-calendar-tools .track-dock:not(.is-pinned) button { min-height: var(--touch); }
+    .permit-month-note { grid-column: 1 / -1; margin-block: 4px; }
     .browse-results { max-height: 13rem; overflow: auto; }
     #settings-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
     .track-dock:not(.is-pinned) { background: transparent; padding: 0; border: 0; }
@@ -262,6 +268,7 @@
     .radar-toolbar, .radar-card, .calendar, .available { display: grid; gap: 10px; }
     .radar-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
     .radar-toolbar select { padding-inline: 5px; font-size: .75rem; }
+    .radar-toolbar .option { font-size: .75rem; gap: var(--space-1); }
     .radar-toolbar .option, .alert-card .option { border: 0; padding: 0; min-height: var(--touch); }
     .alert-card { display: grid; gap: var(--space-2); }
     .alert-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -274,7 +281,6 @@
     #permit-reminder-form { border-top: 1px solid var(--line); padding-top: 10px; }
     #permit-initial-state:empty { display: none; }
     .permit-calendar-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .permit-calendar-title button { padding-inline: 8px; flex: none; }
     .skeleton { display: grid; gap: 8px; padding: var(--space-3); }
     .skeleton span { display: block; border-radius: 8px; background: var(--line); height: 44px; }
     .skeleton span:first-child { width: 55%; height: 18px; }
@@ -287,7 +293,7 @@
     .chip-control .inspect[aria-pressed="true"], #camp-browse-chips button[aria-pressed="true"] {
       color: var(--on-accent); background: var(--accent);
     }
-    .permit-calendar { scroll-margin-top: var(--space-3); }
+    .permit-calendar { gap: var(--space-2); scroll-margin-top: var(--space-3); }
     .permit-calendar .calendar-day { display: grid; gap: 0; line-height: 1.15; }
     .permit-calendar .calendar-day small { font-size: .75rem; font-weight: 650; }
     .calendar-day.in-range:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--accent); }
@@ -361,7 +367,7 @@
     </section>
     <section id="camp-weekend-settings" class="panel alert-card" aria-label="Campground weekend alerts">
       <div class="alert-row">
-        <label class="option">Fri–Sat alerts <input id="favorite-alerts" type="checkbox" role="switch" disabled></label>
+        <label class="option">Fri–Sat Telegram alerts <input id="favorite-alerts" type="checkbox" role="switch" disabled></label>
         <button id="camp-alert-settings" type="button" aria-controls="camp-alert-options" aria-expanded="false"><span id="camp-alert-summary"></span> · Settings</button>
       </div>
       <div id="camp-alert-options" class="alert-options" hidden>
@@ -378,7 +384,7 @@
       <select id="radar-view" aria-label="Favorites calendar view">
         <option value="combined">Combined</option><option value="campgrounds">By park</option>
       </select>
-      <label class="option">Fri–Sat <input id="radar-weekends" type="checkbox" aria-label="Weekends only"></label>
+      <label class="option"><span>Filter calendar:<br>Fri–Sat</span><input id="radar-weekends" type="checkbox"></label>
     </div>
     <p id="explore-error" class="notice" role="alert" hidden></p>
     <div id="radar" class="stack" aria-live="polite"></div>
@@ -391,20 +397,6 @@
         <p id="permit-favorites-empty" class="muted">Star a permit in search to save it here.</p>
         <div id="favorite-permit-chips" class="chips"></div>
         <p id="permit-favorite-error" class="notice" role="alert" hidden></p>
-      </section>
-      <section id="permit-weekend-settings" class="alert-card" aria-label="Permit weekend alerts">
-        <div class="alert-row">
-          <label class="option">Fri–Sat alerts <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
-          <button id="permit-alert-settings" type="button" aria-controls="permit-alert-options" aria-expanded="false"><span id="permit-alert-summary"></span> · Settings</button>
-        </div>
-        <div id="permit-alert-options" class="alert-options" hidden>
-          <p class="muted">Get a Telegram alert when a favorite permit opens on Friday or Saturday.</p>
-          <div class="dates">
-            <label>Look ahead<select id="favorite-permit-weeks" disabled></select></label>
-            <label>Group size<select id="favorite-permit-group" disabled></select></label>
-          </div>
-        </div>
-        <p id="permit-alert-error" class="notice" role="alert" hidden></p>
       </section>
       <details id="permit-explore-picker" class="form-section">
         <summary id="permit-explore-title">Find a Sierra climbing permit</summary>
@@ -421,19 +413,34 @@
       <section id="permit-calendar-panel" class="panel form-section permit-calendar" aria-labelledby="permit-calendar-heading" hidden>
         <div class="permit-calendar-title">
           <h3 id="permit-calendar-heading" tabindex="-1"></h3>
-          <label>Group size<select id="permit-browse-group"></select></label>
-        </div>
-        <div class="permit-calendar-tools">
-          <label>Show<select id="permit-horizon"><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option></select></label>
           <a id="explore-permit-booking" class="book" target="_blank" rel="noopener">Recreation.gov ↗</a>
         </div>
-        <div id="permit-calendar-legend"></div>
-        <p id="permit-calendar-status" class="muted" role="status"></p>
-        <button id="permit-calendar-retry" type="button" class="secondary" hidden>Retry availability</button>
-        <p id="permit-calendar-selection" class="chip date-pill">Choose dates</p>
-        <div id="track-dock" class="cta-dock track-dock"><button id="track-permit-dates" class="primary" type="button">Track</button></div>
+        <div class="permit-calendar-tools">
+          <label>Group size<select id="permit-browse-group"></select></label>
+          <label>Show<select id="permit-horizon"><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option></select></label>
+          <div id="track-dock" class="cta-dock track-dock"><button id="track-permit-dates" class="primary" type="button">Track</button></div>
+        </div>
+        <p id="permit-calendar-selection" class="chip date-pill" aria-live="polite">Choose dates</p>
         <div id="permit-calendar-days" class="day-grid" aria-label="Permit calendar dates"></div>
+        <div id="permit-month-note" class="permit-month-note">
+          <p id="permit-calendar-status" class="muted" role="status"></p>
+          <button id="permit-calendar-retry" type="button" class="secondary" hidden>Retry availability</button>
+        </div>
         <p id="explore-permit-detail" class="muted"></p>
+      </section>
+      <section id="permit-weekend-settings" class="alert-card" aria-label="Permit weekend alerts">
+        <div class="alert-row">
+          <label class="option">Fri–Sat alerts <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
+          <button id="permit-alert-settings" type="button" aria-controls="permit-alert-options" aria-expanded="false"><span id="permit-alert-summary"></span> · Settings</button>
+        </div>
+        <div id="permit-alert-options" class="alert-options" hidden>
+          <p class="muted">Get a Telegram alert when a favorite permit opens on Friday or Saturday.</p>
+          <div class="dates">
+            <label>Look ahead<select id="favorite-permit-weeks" disabled></select></label>
+            <label>Group size<select id="favorite-permit-group" disabled></select></label>
+          </div>
+        </div>
+        <p id="permit-alert-error" class="notice" role="alert" hidden></p>
       </section>
       </div>
     </div>
@@ -2125,6 +2132,7 @@
         ? dateFormat.format(Date.parse(permitRangeStart)) + (permitPickingEnd ? ' · Pick an end date or track one day' : '')
         : dateFormat.format(Date.parse(permitRangeStart)) + ' – ' + dateFormat.format(Date.parse(permitRangeEnd));
     get('track-permit-dates').textContent = permitRangeStart ? 'Track these dates' : 'Track';
+    const monthNote = get('permit-month-note');
     grid.replaceChildren();
     for (let offset = 0; offset < horizon; offset++) {
       const month = monthAt(firstMonth, offset);
@@ -2146,6 +2154,9 @@
         dayButton.setAttribute('aria-label', dateWithYear.format(stamp) +
           (count === undefined ? ', availability unknown' : ', ' + quantity(count, 'matching trailhead')));
         grid.append(dayButton);
+      }
+      if (offset === 0) {
+        grid.append(monthNote);
       }
     }
     syncTelegram();
@@ -2576,7 +2587,7 @@
   });
   get('permit-picker-retry').addEventListener('click', lookupExplorePermits);
   get('track-permit-dates').addEventListener('click', trackPermitDates);
-  get('permit-calendar-legend').append(availabilityLegend());
+  get('permit-month-note').prepend(availabilityLegend());
   get('permit-calendar-retry').addEventListener('click', refreshPermitCalendar);
   get('permit-horizon').addEventListener('change', refreshPermitCalendar);
   get('permit-browse-group').addEventListener('change', ({target}) => {

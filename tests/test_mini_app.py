@@ -112,6 +112,8 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert 'id="favorite-add"' not in html["body"]
     assert 'id="permit-next-month"' not in html["body"]
     assert "Fri–Sat alerts" in html["body"]
+    assert "Fri–Sat Telegram alerts" in html["body"]
+    assert "Filter calendar:<br>Fri–Sat" in html["body"]
     for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
                    'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
                    'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
