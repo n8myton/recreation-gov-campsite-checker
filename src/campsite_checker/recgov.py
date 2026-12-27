@@ -213,9 +213,11 @@ def record_response(status, retry_after=None):
             "notified": state.get("notified", False),
         }
         LOG.warning("Recreation.gov returned %s; backing off for %.0f seconds", status, wait)
-        if status == 403 and not _backoff["notified"]:
-            _backoff["notified"] = _notify_forbidden(wait)
+        # Saved before notifying so a timeout there can't lose the shared pause.
         _write(BACKOFF_KEY, _backoff)
+        if status == 403 and not _backoff["notified"] and _notify_forbidden(wait):
+            _backoff["notified"] = True
+            _write(BACKOFF_KEY, _backoff)
 
 
 def _notify_forbidden(wait):

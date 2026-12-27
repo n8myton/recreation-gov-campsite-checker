@@ -189,6 +189,16 @@ def test_403_notifies_enabled_telegram_users_once_per_block(s3, clock, upstream,
     assert b"403" in send.call_args.kwargs["data"]
 
 
+def test_403_pause_is_saved_before_the_notice_is_sent(s3, monkeypatch):
+    saved = []
+    monkeypatch.setattr(recgov, "_notify_forbidden",
+                        lambda wait: saved.append(json.loads(s3.objects["users/_recgov/backoff.json"])) or True)
+    recgov.record_response(403)
+    assert saved[0]["status"] == 403
+    assert saved[0]["notified"] is False
+    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {**saved[0], "notified": True}
+
+
 def test_blocked_searches_are_transient_and_keep_state(upstream, monkeypatch):
     upstream.return_value = response(403)
     search = {"name": "A", "parks": ["123"], "start_date": "2099-03-12", "end_date": "2099-03-13",
