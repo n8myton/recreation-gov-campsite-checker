@@ -775,7 +775,8 @@ def handle_manual_check(event, context):
         
         archived = []
         archive_saved = False
-        if any(is_search_expired(search) for search in user_config.get("searches", [])):
+        reference_date = datetime.now().date()
+        if any(is_search_expired(search, reference_date) for search in user_config.get("searches", [])):
             latest_config = load_user_config(bucket_name, user_id)
             if latest_config is not None:
                 user_config = latest_config
