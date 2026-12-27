@@ -172,6 +172,18 @@ def test_retry_after_is_honored(s3, clock, upstream):
     assert recgov._backoff["until"] - clock.now == 900
 
 
+@pytest.mark.parametrize("header, wait", [
+    ("Thu, 01 Jan 2099 00:00:00 GMT", 4070908800 - 1_000_000),
+    ("Thu, 01 Jan 1970 00:00:00 GMT", 300),
+    ("soon", 300),
+])
+def test_retry_after_accepts_http_dates(s3, clock, upstream, header, wait):
+    upstream.return_value = response(429, headers={"Retry-After": header})
+    with pytest.raises(RecreationRequestError):
+        RecreationClient.get_availability("123", MARCH)
+    assert recgov._backoff["until"] - clock.now == wait
+
+
 def test_403_notifies_enabled_telegram_users_once_per_block(s3, clock, upstream, monkeypatch):
     s3.objects["users/telegram_11.json"] = b"{}"
     s3.objects["users/telegram_22.json"] = b'{"notification_settings": {"telegram_enabled": false}}'

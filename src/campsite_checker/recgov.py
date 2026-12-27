@@ -9,6 +9,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 LOG = logging.getLogger(__name__)
@@ -188,6 +189,18 @@ def before_request():
         _next_request_at = send_at + random.uniform(*SPACING)
 
 
+def _retry_after_seconds(value):
+    """Retry-After is either a number of seconds or an HTTP date."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return parsedate_to_datetime(value).timestamp() - time.time()
+    except (TypeError, ValueError):
+        return 0
+
+
 def record_response(status, retry_after=None):
     global _backoff
     with _lock:
@@ -204,10 +217,7 @@ def record_response(status, retry_after=None):
         first, longest = BACKOFF[status]
         failures = state.get("failures", 0) + 1
         wait = min(first * 2 ** min(failures - 1, 10), longest)
-        try:
-            wait = max(wait, float(retry_after))
-        except (TypeError, ValueError):
-            pass
+        wait = max(wait, _retry_after_seconds(retry_after))
         _backoff = {
             "status": status, "failures": failures, "until": time.time() + wait,
             "notified": state.get("notified", False),
