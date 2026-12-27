@@ -540,11 +540,60 @@ def test_create_and_list_permit_search(app, valid_search, permit_id, options):
 @pytest.mark.parametrize("weekends_only", [True, False])
 def test_permit_search_preserves_explicit_weekends_only(app, valid_search, weekends_only):
     request, *_ = app
+    start = date.fromisoformat(valid_search["start_date"])
+    friday = (start + timedelta(days=(4 - start.weekday()) % 7)).isoformat()
+    valid_search.update(start_date=friday, end_date=friday)
     response = request("POST", "searches", {
         **valid_search, "search_type": "permit", "permit_id": "233262", "weekends_only": weekends_only,
     })
     assert response["statusCode"] == 201
     assert json.loads(request(action="searches")["body"])["searches"][0]["weekends_only"] is weekends_only
+
+
+@pytest.mark.parametrize("duration", [0, 4])
+def test_weekends_only_permit_search_requires_friday_or_saturday(app, valid_search, duration):
+    request, _, save, *_ = app
+    start = date.fromisoformat(valid_search["start_date"])
+    sunday = start + timedelta(days=(6 - start.weekday()) % 7)
+    payload = {
+        **valid_search, "search_type": "permit", "permit_id": "233262", "weekends_only": True,
+        "start_date": sunday.isoformat(), "end_date": (sunday + timedelta(days=duration)).isoformat(),
+    }
+    response = request("POST", "searches", payload)
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {
+        "error": "Weekends-only permit searches must include at least one Friday or Saturday.",
+    }
+    save.assert_not_called()
+    assert request("POST", "searches", {**payload, "weekends_only": False})["statusCode"] == 201
+
+
+def test_sunday_this_weekend_preset_clears_permit_weekends_only(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the inline date preset script.")
+    request, *_ = app
+    html = request()["body"]
+    set_preset = html[html.index("  function setPreset("):html.index("  function setKind(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const day = 86400000, kind = 'permit', today = () => '2027-01-03';
+      const iso = (time) => new Date(time).toISOString().slice(0, 10);
+      const start = {}, end = {}, weekends = {checked: true}, presets = [];
+      const get = (id) => { assert.equal(id, 'permit-weekends'); return weekends; };
+      const monthAt = () => 0, dateSummary = () => {}, nightSummary = () => {};
+      let calendarMonth, pickingEnd;
+    """ + set_preset + """
+      setPreset('next-weekend');
+      assert.equal(weekends.checked, true);
+      assert.equal(start.value, '2027-01-08');
+      setPreset('this-weekend');
+      assert.equal(start.value, '2027-01-03');
+      assert.equal(end.value, '2027-01-03');
+      assert.equal(weekends.checked, false);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
 
 
 @pytest.mark.parametrize("key, value", [

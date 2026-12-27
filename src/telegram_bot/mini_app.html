@@ -1370,6 +1370,7 @@
       const permitSunday = weekday === 0 && kind === 'permit';
       if (permitSunday && name === 'this-weekend') {
         last = now;
+        get('permit-weekends').checked = false;
       } else {
         const friday = now + (weekday === 6 ? -1 : (5 - weekday + 7) % 7) * day;
         const weekend = name === 'next-weekend' && !permitSunday ? friday + 7 * day : friday;

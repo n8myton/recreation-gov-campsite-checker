@@ -107,7 +107,7 @@ def main():
             "group_size": 3,
             "weekends_only": True,
             "start_date": (today + timedelta(days=21)).isoformat(),
-            "end_date": (today + timedelta(days=25)).isoformat(),
+            "end_date": (today + timedelta(days=27)).isoformat(),
         }, "Incredible Hulk · Little Slide Canyon"))
         config["archived_searches"].append({
             **config["searches"][0],

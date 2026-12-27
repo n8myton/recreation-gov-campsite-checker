@@ -396,6 +396,9 @@ def new_search(data, name):
         weekends_only = data.get("weekends_only", False)
         if type(weekends_only) is not bool:
             raise ValueError("Weekends only must be true or false.")
+        if weekends_only and not any((start.weekday() + offset) % 7 in (4, 5)
+                                     for offset in range(min(days + 1, 7))):
+            raise ValueError("Weekends-only permit searches must include at least one Friday or Saturday.")
         return {
             **common,
             "search_type": "permit",
