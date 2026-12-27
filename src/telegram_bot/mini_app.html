@@ -208,32 +208,31 @@
     .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { appearance: none; }
     .cta-dock { padding: var(--space-2) var(--space-3); background: var(--page); border-top: 1px solid var(--line); z-index: 2; }
     .cta-dock button { width: 100%; min-height: 49px; }
-    #new-panel .cta-dock, .track-dock:not([hidden]).is-pinned {
+    #new-panel .cta-dock {
       position: fixed; inset: auto 0 calc(var(--nav-height) + var(--safe-bottom) + 1px);
       width: min(100%, 38rem); margin: auto;
       padding-left: max(var(--space-3), var(--safe-left));
       padding-right: max(var(--space-3), var(--safe-right));
     }
     #edit-dialog .cta-dock { position: sticky; bottom: calc(-1 * var(--space-2)); margin: 0 calc(-1 * var(--space-2)); }
-    #new-panel, body.track-ready #explore-panel { padding-bottom: 68px; }
+    #new-panel { padding-bottom: 68px; }
     .activity-message { white-space: pre-line; overflow-wrap: anywhere; }
     #api-banner {
       margin-bottom: var(--space-3); display: flex; align-items: center; justify-content: space-between;
       gap: var(--space-2); padding-block: 0; font-size: .75rem; white-space: nowrap;
     }
     #api-banner-details { flex: none; padding-inline: 0; color: inherit; text-decoration: underline; }
-    .permit-quick-picks { display: grid; gap: 4px; }
-    .permit-quick-picks h3 { font-size: .85rem; }
-    .permit-quick-picks .inspect, .permit-quick-picks .remove { font-size: .8rem; }
-    #explore-permit, #permit-explore-content { gap: var(--space-1); }
-    #permit-explore-picker:not([open]), #permit-weekend-settings { order: 1; }
-    .permit-calendar-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
-    .permit-calendar-tools label { flex: 1 1 5.5rem; font-size: .75rem; gap: 2px; }
-    .permit-calendar-tools select { width: 100%; padding-inline: var(--space-2); font-size: .8rem; }
-    .permit-calendar-tools .track-dock:not(.is-pinned) button { min-height: var(--touch); }
+    .picker-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+    .favorites-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+    .favorite-chips { padding: 4px; margin: -4px 0 -4px -4px; }
+    .favorites-row > button { font-size: 1.1rem; padding: 0; }
+    .favorite-chips:not(.is-expanded) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .favorite-chips:not(.is-expanded)::-webkit-scrollbar { display: none; }
+    .favorite-chips .chip-control { flex: none; max-width: 100%; }
+    .favorite-chips:not(.is-expanded) .chip-control { max-width: 15rem; }
+    .favorite-chips:not(.is-expanded) .inspect { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .browse-results { max-height: 13rem; overflow: auto; }
     #settings-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
-    .track-dock:not(.is-pinned) { background: transparent; padding: 0; border: 0; }
     .notice {
       margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 10px;
       background: var(--card); color: var(--danger); padding: 9px 11px; font-size: .83rem; overflow-wrap: anywhere;
@@ -264,9 +263,9 @@
     }
     @keyframes spin { to { transform: rotate(1turn); } }
     @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-    .radar-toolbar, .radar-card, .calendar, .available { display: grid; gap: 10px; }
-    .radar-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
-    .radar-toolbar select { padding-inline: 5px; font-size: .75rem; }
+    .radar-card, .calendar, .available { display: grid; gap: 10px; }
+    .radar-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .radar-toolbar select { flex: 1 1 5.5rem; width: auto; padding-inline: 5px; font-size: .75rem; }
     .radar-toolbar .option { font-size: .75rem; gap: var(--space-1); }
     .radar-toolbar .option, .alert-card .option { border: 0; padding: 0; min-height: var(--touch); }
     .alert-card { display: grid; gap: var(--space-2); }
@@ -274,28 +273,24 @@
     .alert-row .option, .alert-row button { white-space: nowrap; }
     .alert-row button { font-size: .75rem; padding-inline: 8px; }
     .alert-options { display: grid; gap: var(--space-2); }
+    .alert-options > .option { white-space: normal; }
+    .alert-divider { border-top: 1px solid var(--line); padding-top: var(--space-2); }
     .reminder-target { display: flex; align-items: center; justify-content: space-between; gap: 8px;
       background: var(--subtle); border-radius: 12px; padding: 8px 10px; }
+    .reminder-target button { flex: none; }
     .reminder-target div { min-width: 0; overflow-wrap: anywhere; }
     #permit-reminder-form { border-top: 1px solid var(--line); padding-top: 10px; }
-    #permit-initial-state:empty { display: none; }
-    .permit-calendar-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .skeleton { display: grid; gap: 8px; padding: var(--space-3); }
     .skeleton span { display: block; border-radius: 8px; background: var(--line); height: 44px; }
     .skeleton span:first-child { width: 55%; height: 18px; }
-    .permit-calendar .day-grid.is-loading button { background: var(--subtle); }
-    .permit-calendar .day-grid.is-loading small { border-radius: 4px; background: var(--line); min-width: 16px; color: transparent; }
     .alert-card .option { border: 0; padding-top: 0; }
     .star { font-size: 1.2rem; color: var(--accent-ink); }
     .picker-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1); }
     .chip-control .inspect { max-width: 100%; min-width: 0; padding-inline: var(--space-3) var(--space-1); text-align: start; overflow-wrap: anywhere; }
-    .chip-control .inspect[aria-pressed="true"], #camp-browse-chips button[aria-pressed="true"] {
+    .chip-control .inspect[aria-pressed="true"] {
       color: var(--on-accent); background: var(--accent);
     }
-    .permit-calendar { gap: var(--space-2); scroll-margin-top: var(--space-3); }
-    .permit-calendar .calendar-day { display: grid; gap: 0; line-height: 1.15; }
-    .permit-calendar .calendar-day small { font-size: .75rem; font-weight: 650; }
-    .calendar-day.in-range:not([aria-pressed="true"]) { box-shadow: inset 0 0 0 1px var(--accent); }
+    .chip-control .inspect:last-child { padding-inline-end: var(--space-3); }
     .combined-details .book { margin-inline-end: 12px; }
     .day-grid.weekends { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .combined-days .day-tile:disabled { opacity: 1; }
@@ -318,8 +313,8 @@
     .legend { display: flex; flex-wrap: wrap; gap: 4px var(--space-3); color: var(--muted); }
     .open-count::before { content: "•"; margin-inline-end: 2px; }
     .day-tile strong { font-size: .88rem; }
-    .day-tile.some, .calendar-day.some { background: color-mix(in srgb, #c9943b 24%, var(--card)); color: var(--ink); }
-    .day-tile.many, .calendar-day.many { background: color-mix(in srgb, #4da976 26%, var(--card)); color: var(--ink); }
+    .day-tile.some { background: color-mix(in srgb, #c9943b 24%, var(--card)); color: var(--ink); }
+    .day-tile.many { background: color-mix(in srgb, #4da976 26%, var(--card)); color: var(--ink); }
     .day-tile[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
     .site-list { display: grid; gap: 6px; }
     .site-row { padding: 8px 10px; background: var(--subtle); border-radius: 10px; }
@@ -360,17 +355,20 @@
     <div id="explore-campground" class="stack">
     <section class="panel form-section" aria-labelledby="camp-browse-heading">
       <h3 id="camp-browse-heading">Find a campground</h3>
-      <label>Search campgrounds<input id="camp-browse-query" type="search" placeholder="Name, Recreation.gov URL, or ID"></label>
+      <input id="camp-browse-query" type="search" aria-labelledby="camp-browse-heading" placeholder="Name, Recreation.gov URL, or ID" autocomplete="off">
       <div id="camp-browse-results" class="stack browse-results" aria-live="polite" hidden></div>
-      <div id="camp-browse-chips" class="chips"></div>
+      <div id="camp-favorites" class="favorites-row">
+        <div id="camp-browse-chips" class="chips favorite-chips" role="group" aria-label="Favorites"></div>
+        <button id="camp-favorites-expand" class="ghost" type="button" aria-label="Show all favorites" aria-controls="camp-browse-chips" aria-expanded="false" hidden>▾</button>
+      </div>
     </section>
     <section id="camp-weekend-settings" class="panel alert-card" aria-label="Campground weekend alerts">
       <div class="alert-row">
         <label class="option">Fri–Sat Telegram alerts <input id="favorite-alerts" type="checkbox" role="switch" disabled></label>
-        <button id="camp-alert-settings" type="button" aria-controls="camp-alert-options" aria-expanded="false"><span id="camp-alert-summary"></span> · Settings</button>
+        <button id="camp-alert-settings" type="button" aria-controls="camp-alert-options" aria-expanded="false">Options</button>
       </div>
+      <p id="camp-alert-explainer" class="muted"></p>
       <div id="camp-alert-options" class="alert-options" hidden>
-        <p class="muted">Get a Telegram alert when a favorite campground has both nights open.</p>
         <label>Look ahead<select id="favorite-alert-weeks" disabled></select></label>
       </div>
       <p id="camp-alert-error" class="notice" role="alert" hidden></p>
@@ -389,60 +387,67 @@
     <div id="radar" class="stack" aria-live="polite"></div>
     </div>
     <div id="explore-permit" class="stack" hidden>
-      <div id="permit-initial-state" class="stack" aria-live="polite"></div>
-      <div id="permit-explore-content" class="stack" hidden>
-      <section id="permit-favorites" class="permit-quick-picks" aria-labelledby="favorite-permits-title">
-        <h3 id="favorite-permits-title">Favorite permits</h3>
-        <p id="permit-favorites-empty" class="muted">Star a permit in search to save it here.</p>
-        <div id="favorite-permit-chips" class="chips"></div>
-        <p id="permit-favorite-error" class="notice" role="alert" hidden></p>
-      </section>
-      <details id="permit-explore-picker" class="form-section">
-        <summary id="permit-explore-title">Find a Sierra climbing permit</summary>
-        <div class="presets" role="group" aria-label="Explore Sierra permit region">
-          <button type="button" data-explore-region="" aria-pressed="true">All</button>
+    <section class="panel form-section" aria-labelledby="permit-browse-heading">
+      <div class="picker-heading">
+        <h3 id="permit-browse-heading">Find a permit</h3>
+        <div class="presets" role="group" aria-label="Browse Sierra permits by region">
           <button type="button" data-explore-region="East Side" aria-pressed="false">East Side</button>
           <button type="button" data-explore-region="West Side" aria-pressed="false">West Side</button>
         </div>
-        <label>Search permits<input id="explore-permit-query" type="search" placeholder="Peak, trailhead, or permit ID" autocomplete="off"></label>
-        <p id="permit-explore-status" class="muted" role="status"></p>
-        <button id="permit-picker-retry" type="button" class="secondary" hidden>Retry permits</button>
-        <div id="permit-explore-results" class="stack permit-choices"></div>
-      </details>
-      <section id="permit-calendar-panel" class="panel form-section permit-calendar" aria-labelledby="permit-calendar-heading" hidden>
-        <div class="permit-calendar-title">
-          <h3 id="permit-calendar-heading" tabindex="-1"></h3>
-          <a id="explore-permit-booking" class="book" target="_blank" rel="noopener">Recreation.gov ↗</a>
-        </div>
-        <div class="permit-calendar-tools">
-          <label>Group size<select id="permit-browse-group"></select></label>
-          <label>Show<select id="permit-horizon"><option value="1">1 month</option><option value="2">2 months</option><option value="3">3 months</option></select></label>
-          <div id="track-dock" class="cta-dock track-dock"><button id="track-permit-dates" class="primary" type="button">Track</button></div>
-        </div>
-        <p id="permit-calendar-selection" class="chip date-pill" aria-live="polite">Choose dates</p>
-        <div id="permit-calendar-days" class="day-grid" aria-label="Permit calendar dates"></div>
-        <div id="permit-month-note">
-          <p id="permit-calendar-status" class="muted" role="status"></p>
-          <button id="permit-calendar-retry" type="button" class="secondary" hidden>Retry availability</button>
-        </div>
-        <div id="permit-calendar-later-days" class="day-grid" aria-label="Later permit calendar dates" hidden></div>
-        <p id="explore-permit-detail" class="muted"></p>
-      </section>
-      <section id="permit-weekend-settings" class="alert-card" aria-label="Permit weekend alerts">
-        <div class="alert-row">
-          <label class="option">Fri–Sat alerts <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
-          <button id="permit-alert-settings" type="button" aria-controls="permit-alert-options" aria-expanded="false"><span id="permit-alert-summary"></span> · Settings</button>
-        </div>
-        <div id="permit-alert-options" class="alert-options" hidden>
-          <p class="muted">Get a Telegram alert when a favorite permit opens on Friday or Saturday.</p>
-          <div class="dates">
-            <label>Look ahead<select id="favorite-permit-weeks" disabled></select></label>
-            <label>Group size<select id="favorite-permit-group" disabled></select></label>
-          </div>
-        </div>
-        <p id="permit-alert-error" class="notice" role="alert" hidden></p>
-      </section>
       </div>
+      <input id="permit-browse-query" type="search" aria-labelledby="permit-browse-heading" placeholder="Peak, trailhead, URL, or ID" autocomplete="off">
+      <div id="permit-browse-results" class="stack browse-results" aria-live="polite" hidden></div>
+      <div id="permit-favorites" class="favorites-row">
+        <div id="permit-browse-chips" class="chips favorite-chips" role="group" aria-label="Favorites"></div>
+        <button id="permit-favorites-expand" class="ghost" type="button" aria-label="Show all favorites" aria-controls="permit-browse-chips" aria-expanded="false" hidden>▾</button>
+      </div>
+    </section>
+    <section id="permit-weekend-settings" class="panel alert-card" aria-label="Permit alerts and reminders">
+      <div class="alert-row">
+        <label class="option">Fri–Sat Telegram alerts <input id="favorite-permit-alerts" type="checkbox" role="switch" disabled></label>
+        <button id="permit-alert-settings" type="button" aria-controls="permit-alert-options" aria-expanded="false">Options</button>
+      </div>
+      <p id="permit-alert-explainer" class="muted"></p>
+      <div id="permit-alert-options" class="alert-options" hidden>
+        <div class="dates">
+          <label>Look ahead<select id="favorite-permit-weeks" disabled></select></label>
+          <label>Group size<select id="favorite-permit-group" disabled></select></label>
+        </div>
+      </div>
+      <p id="permit-alert-error" class="notice" role="alert" hidden></p>
+      <div class="alert-row alert-divider">
+        <label class="option">Booking reminders <input id="permit-reminders-enabled" type="checkbox" role="switch" disabled></label>
+        <button id="permit-reminder-settings" type="button" aria-controls="permit-reminder-options" aria-expanded="false">Options</button>
+      </div>
+      <p id="permit-reminder-explainer" class="muted">Messages you at 6:55 a.m. Pacific the day booking opens.</p>
+      <div id="permit-reminder-options" class="alert-options" hidden>
+        <label class="option"><span>Weekend drops<span class="muted">Friday and Saturday entry dates for favorite permits.</span></span>
+          <input id="permit-reminders-weekends" type="checkbox" role="switch" disabled></label>
+        <strong>Target dates</strong>
+        <div id="permit-reminder-targets" class="stack" aria-live="polite"></div>
+        <form id="permit-reminder-form" class="form-section">
+          <div class="dates">
+            <label>Permit<select id="permit-reminder-permit" required disabled><option value="">Select a permit</option></select></label>
+            <label>Entry date<input id="permit-reminder-date" type="date" required disabled></label>
+          </div>
+          <button id="permit-reminder-add" type="submit" class="secondary" disabled>Add target date</button>
+        </form>
+      </div>
+      <p id="permit-reminder-error" class="notice" role="alert" hidden></p>
+      <button id="permit-reminder-retry" class="secondary" type="button" hidden>Retry reminders</button>
+    </section>
+    <div class="panel radar-toolbar">
+      <select id="permit-horizon" aria-label="Permit availability timeframe">
+        <option value="2">2 weeks</option><option value="4" selected>1 month</option><option value="6">6 weeks</option>
+        <option value="8">2 months</option><option value="12">3 months</option>
+      </select>
+      <select id="permit-view" aria-label="Favorite permits calendar view">
+        <option value="combined">Combined</option><option value="permits">By permit</option>
+      </select>
+      <select id="permit-browse-group" aria-label="Permit group size"></select>
+      <label class="option"><span>Filter calendar:<br>Fri–Sat</span><input id="permit-calendar-weekends" type="checkbox"></label>
+    </div>
+    <div id="permit-radar" class="stack" aria-live="polite"></div>
     </div>
   </section>
   <section id="list-panel" aria-labelledby="list-heading" hidden>
@@ -595,23 +600,6 @@
         <h3>Defaults</h3>
         <label>Permit group size<input id="default-group" type="number" min="1" max="99"></label>
       </section>
-      <section class="panel form-section" aria-labelledby="permit-reminders-title">
-        <h3 id="permit-reminders-title">Permit reminders</h3>
-        <p class="muted">Get a Telegram message at 6:55 a.m. Pacific before booking opens.</p>
-        <label class="option">Release reminders <input id="permit-reminders-enabled" type="checkbox" role="switch" disabled></label>
-        <label class="option"><span>Weekend drops<span class="muted">Friday and Saturday entry dates for favorite permits.</span></span>
-          <input id="permit-reminders-weekends" type="checkbox" role="switch" disabled></label>
-        <h4>Target dates</h4>
-        <p class="muted">Pick an entry date to get a reminder for each upcoming release window.</p>
-        <div id="permit-reminder-targets" class="stack" aria-live="polite"></div>
-        <form id="permit-reminder-form" class="form-section">
-          <label>Permit<select id="permit-reminder-permit" required disabled><option value="">Select a permit</option></select></label>
-          <label>Entry date<input id="permit-reminder-date" type="date" required disabled></label>
-          <button id="permit-reminder-add" type="submit" class="secondary" disabled>Add target date</button>
-        </form>
-        <p id="permit-reminder-error" class="notice" role="alert" hidden></p>
-        <button id="permit-reminder-retry" class="secondary" type="button" hidden>Retry reminders</button>
-      </section>
       <section class="panel form-section">
         <h3>Notification preferences</h3>
         <label class="option">API throttling and block alerts in Telegram <input id="api-alerts" type="checkbox" role="switch"></label>
@@ -732,9 +720,9 @@
   const alertSettings = {campground: {enabled: false, weeks: 12}, permit: {enabled: false, weeks: 12, group_size: 2}};
   let favoritePermits = [], exploreKind = 'campground', exploreRegion = '', explorePermits = [];
   let permitReminders, permitRemindersLoading = false;
-  let explorePermitTimer, explorePermitVersion = 0, permitPickerLoaded = false;
-  let inspectedPermit, availabilityVersion = 0, permitAvailability, permitAvailabilityError;
-  let permitRangeStart = '', permitRangeEnd = '', permitPickingEnd = false;
+  let explorePermitTimer, explorePermitVersion = 0;
+  let browsePermit, permitView = 'combined', permitWeeks = 4, permitDate = '', permitRadarVersion = 0;
+  const permitAvailability = new Map(), permitDivisionsLoaded = new Set();
   let calendarMonth, pickingEnd = false;
   const checkedResults = new Map();
   const starterParks = [
@@ -749,7 +737,7 @@
   const trailheadNames = new Map();
   telegram?.MainButton?.hide?.();
   const nativeBack = telegram?.initData && telegram.BackButton?.onClick ? telegram.BackButton : null;
-  let activeTab = 'explore', closeExploreDetails, permitDetailsOpen = false;
+  let activeTab = 'explore', closeExploreDetails, closePermitDetails;
   let formBaseline, editBaseline, closingConfirmation = false;
 
   function formSignature() {
@@ -771,20 +759,13 @@
     if (activeTab === 'new') return () => show('explore', true);
     if (activeTab === 'explore') {
       if (exploreKind === 'campground' && closeExploreDetails) return closeExploreDetails;
-      if (exploreKind === 'permit' && permitDetailsOpen) return () => {
-        permitDetailsOpen = false;
-        get('permit-explore-picker').open = true;
-        get('permit-explore-picker').scrollIntoView({block: 'start'});
-      };
+      if (exploreKind === 'permit' && closePermitDetails) return closePermitDetails;
     }
     const detail = get(activeTab + '-panel').querySelector('.search-detail[open], .site-list details[open], .overflow-menu[open]');
     return detail ? () => { detail.open = false; } : null;
   }
 
   function syncTelegram() {
-    const tracking = !editing && activeTab === 'explore' && exploreKind === 'permit' && Boolean(permitRangeStart);
-    get('track-dock').classList.toggle('is-pinned', tracking);
-    document.body.classList.toggle('track-ready', tracking);
     if (nativeBack) (appBackAction() ? nativeBack.show() : nativeBack.hide());
     if (!telegram?.initData || !telegram.enableClosingConfirmation || !telegram.disableClosingConfirmation) return;
     const baseline = editing ? editBaseline : formBaseline;
@@ -863,7 +844,6 @@
     if (changed) window.scrollTo(0, 0);
     if (focus) get(tab === 'new' ? 'new-heading' : tab + '-tab').focus({preventScroll: true});
     if (tab === 'activity') refreshActivity();
-    if (tab === 'settings' && !permitReminders) loadPermitReminders();
     syncTelegram();
   }
 
@@ -1412,10 +1392,10 @@
     return legend;
   }
 
-  function openDayTile(stamp, count, activate) {
+  function openDayTile(stamp, count, activate, noun = 'open site') {
     const tile = button(undefined, activate, 'day-tile' + (count > 0 ? count > 3 ? ' many' : ' some' : ''));
     tile.setAttribute('aria-label', dateWithYear.format(stamp) + ', ' +
-      (count === undefined ? 'availability unknown' : quantity(count, 'open site')));
+      (count === undefined ? 'availability unknown' : quantity(count, noun)));
     tile.append(element('span', String(new Date(stamp).getUTCDate())),
       element('strong', count ?? '–', count > 0 ? 'open-count' : ''));
     return tile;
@@ -1546,16 +1526,58 @@
     openTracking();
   }
 
-  function renderBrowseParks() {
-    const chips = get('camp-browse-chips');
-    const parks = browsePark && !favorites.some((park) => park.id === browsePark.id) ? [browsePark, ...favorites] : favorites;
-    const all = button('All favorites', () => selectBrowsePark());
-    all.setAttribute('aria-pressed', !browsePark);
-    chips.replaceChildren(...(favorites.length ? [all] : []), ...parks.map((park) => {
-      const chip = button(park.name, () => selectBrowsePark(park));
-      chip.setAttribute('aria-pressed', park.id === browsePark?.id);
-      return chip;
+  function renderFavoriteChips(prefix, items, browsing, {key, select, remove}) {
+    const container = get(prefix + '-browse-chips');
+    const saved = new Set(items.map(key));
+    const chip = (item) => {
+      const control = element('div', undefined, 'chip-control');
+      const inspect = button(item?.name || 'All favorites (' + items.length + ')', () => select(item), 'inspect ghost');
+      inspect.setAttribute('aria-pressed', item ? Boolean(browsing) && key(item) === key(browsing) : !browsing);
+      control.append(inspect);
+      if (item && saved.has(key(item))) {
+        const unfavorite = button('×', () => remove(item), 'remove ghost');
+        unfavorite.setAttribute('aria-label', 'Remove ' + item.name + ' from favorites');
+        control.append(unfavorite);
+      }
+      return control;
+    };
+    const shown = browsing && !saved.has(key(browsing)) ? [browsing, ...items] : items;
+    const scroll = container.scrollLeft;
+    container.replaceChildren(...(items.length ? [chip()] : []), ...shown.map(chip));
+    container.scrollLeft = scroll;
+    const active = container.querySelector('[aria-pressed="true"]')?.parentElement.getBoundingClientRect();
+    const bounds = container.getBoundingClientRect();
+    if (active && (active.left < bounds.left || active.right > bounds.right)) container.scrollLeft += active.left - bounds.left - 4;
+    get(prefix + '-favorites').hidden = !shown.length;
+    get(prefix + '-favorites-expand').hidden = shown.length < 3;
+  }
+
+  function renderPickerRows(container, items, saved, {key, detail, select, toggle, empty}) {
+    container.replaceChildren(...items.map((item) => {
+      const row = element('div', undefined, 'picker-row');
+      const choose = button(undefined, () => select(item), 'result');
+      const title = element('div');
+      title.append(element('strong', item.name));
+      if (detail(item)) title.append(element('span', detail(item), 'muted'));
+      choose.append(title);
+      const starred = saved.some((favorite) => key(favorite) === key(item));
+      const star = button(starred ? '★' : '☆', () => toggle(item, starred), 'star');
+      star.dataset.key = key(item);
+      star.setAttribute('aria-label', (starred ? 'Unfavorite ' : 'Favorite ') + item.name);
+      star.setAttribute('aria-pressed', starred);
+      row.append(choose, star);
+      return row;
     }));
+    if (!items.length) container.append(element('p', empty, 'muted'));
+  }
+
+  const parkKey = ({id}) => id;
+
+  function renderBrowseParks() {
+    renderFavoriteChips('camp', favorites, browsePark, {
+      key: parkKey, select: selectBrowsePark,
+      remove: (park) => updateFavorites({action: 'remove', park_id: park.id}),
+    });
     get('radar-view').hidden = Boolean(browsePark);
   }
 
@@ -1571,26 +1593,11 @@
   let browseParkResults = [];
 
   function renderBrowseParkResults() {
-    const container = get('camp-browse-results');
-    const saved = new Set(favorites.map(({id}) => id));
-    container.replaceChildren(...browseParkResults.map((park) => {
-      const row = element('div', undefined, 'picker-row');
-      const select = button(undefined, () => selectBrowsePark(park), 'result');
-      const title = element('div');
-      title.append(element('strong', park.name));
-      const location = parkLocation(park);
-      if (location) title.append(element('span', location, 'muted'));
-      select.append(title);
-      const starred = saved.has(park.id);
-      const star = button(starred ? '★' : '☆', () => updateFavorites(
-        starred ? {action: 'remove', park_id: park.id} : {action: 'add', park}, park.id), 'star');
-      star.dataset.parkId = park.id;
-      star.setAttribute('aria-label', (starred ? 'Unfavorite ' : 'Favorite ') + park.name);
-      star.setAttribute('aria-pressed', starred);
-      row.append(select, star);
-      return row;
-    }));
-    if (!browseParkResults.length) container.append(element('p', 'No matching campgrounds.', 'muted'));
+    renderPickerRows(get('camp-browse-results'), browseParkResults, favorites, {
+      key: parkKey, detail: parkLocation, select: selectBrowsePark, empty: 'No matching campgrounds.',
+      toggle: (park, starred) => updateFavorites(
+        starred ? {action: 'remove', park_id: park.id} : {action: 'add', park}, park.id),
+    });
   }
 
   function lookupBrowseParks() {
@@ -1688,7 +1695,7 @@
       const empty = element('article', undefined, 'panel empty');
       empty.append(element('h3', 'No favorite places yet'),
         element('p', 'Search for any campground above or add favorites to see open sites together.', 'muted'),
-        button('Add a Favorite', () => openFavoritePicker(true), 'primary'));
+        button('Add a Favorite', () => get('camp-browse-query').focus(), 'primary'));
       radar.append(empty);
       return;
     }
@@ -1754,19 +1761,11 @@
         byDate.get(date).push({park, count, sites: openings.get(date) || []});
       }
     }
-    const weekendsOnly = range.weekends_only === 'true';
-    const details = new Map();
-    const tiles = new Map();
-    function selectNight(date) {
-      radarDate = date;
-      closeExploreDetails = date ? () => selectNight('') : null;
-      for (const [night, tile] of tiles) tile.setAttribute('aria-pressed', night === date);
-      for (const [month, panel] of details) panel.hidden = month !== date.slice(0, 7);
-      syncTelegram();
-      if (!date) return;
-      const panel = details.get(date.slice(0, 7));
-      panel.replaceChildren(element('h3', weekdayFormat.format(Date.parse(date)) + ', ' + dateWithYear.format(Date.parse(date))));
-      for (const {park, count, sites} of byDate.get(date)) {
+    overviewCalendar(radar, range, {
+      counts: new Map([...byDate].map(([date, parks]) => [date, parks.reduce((total, {count}) => total + count, 0)])),
+      noun: 'open site', partial: unavailable.length ? ' among checked campgrounds' : '', selected: radarDate,
+      onSelect: (date, close) => { radarDate = date; closeExploreDetails = close; },
+      details: (date) => byDate.get(date).map(({park, count, sites}) => {
         const row = element('article', undefined, 'site-row');
         const top = element('div', undefined, 'site-top');
         const title = element('div');
@@ -1781,8 +1780,23 @@
           link.setAttribute('aria-label', 'Book site ' + site.site + ' at ' + park.name + ' on Recreation.gov');
           return link;
         });
-        panel.append(row);
-      }
+        return row;
+      }),
+    });
+  }
+
+  function overviewCalendar(container, range, {counts, noun, partial = '', selected, onSelect, details, inCard}) {
+    const weekendsOnly = range.weekends_only === 'true';
+    const panels = new Map(), tiles = new Map();
+    let current = '';
+    function selectDate(date) {
+      current = date;
+      onSelect(date, date ? () => selectDate('') : null);
+      for (const [value, tile] of tiles) tile.setAttribute('aria-pressed', value === date);
+      for (const [month, panel] of panels) panel.hidden = month !== date.slice(0, 7);
+      syncTelegram();
+      if (date) panels.get(date.slice(0, 7)).replaceChildren(
+        element('h3', weekdayFormat.format(Date.parse(date)) + ', ' + dateWithYear.format(Date.parse(date))), ...details(date));
     }
 
     let month = '', grid;
@@ -1792,26 +1806,24 @@
       const date = iso(stamp);
       if (month !== date.slice(0, 7)) {
         month = date.slice(0, 7);
-        const card = element('article', undefined, 'panel stack');
+        const section = element(inCard ? 'div' : 'article', undefined, inCard ? 'stack' : 'panel stack');
         grid = element('div', undefined, 'day-grid combined-days' + (weekendsOnly ? ' weekends' : ''));
         weekdays(grid, weekendsOnly);
         const panel = element('div', undefined, 'site-list combined-details');
         panel.setAttribute('aria-live', 'polite');
-        details.set(month, panel);
-        card.append(element('h3', monthFormat.format(stamp)), grid, availabilityLegend(), panel);
-        radar.append(card);
+        panels.set(month, panel);
+        section.append(element(inCard ? 'strong' : 'h3', monthFormat.format(stamp)), grid, availabilityLegend(), panel);
+        container.append(section);
       }
-      const parks = byDate.get(date) || [];
-      const count = parks.reduce((total, park) => total + park.count, 0);
-      const tile = openDayTile(stamp, unavailable.length && !count ? undefined : count,
-        () => selectNight(radarDate === date ? '' : date));
+      const count = counts.get(date) || 0;
+      const tile = openDayTile(stamp, partial && !count ? undefined : count, () => selectDate(current === date ? '' : date), noun);
       tile.style.gridColumnStart = weekendsOnly ? weekday - 4 : weekday + 1;
       tile.disabled = !count;
-      if (count && unavailable.length) tile.setAttribute('aria-label', tile.getAttribute('aria-label') + ' among checked campgrounds');
+      if (count && partial) tile.setAttribute('aria-label', tile.getAttribute('aria-label') + partial);
       grid.append(tile);
       if (count) tiles.set(date, tile);
     }
-    selectNight(byDate.has(radarDate) ? radarDate : '');
+    selectDate(tiles.has(selected) ? selected : '');
   }
 
   async function updateFavorites(data, focusId) {
@@ -1830,13 +1842,13 @@
       toast(error.message);
     } finally {
       setBusy(false);
-      get('camp-browse-results').querySelector('[data-park-id="' + focusId + '"]')?.focus();
+      get('camp-browse-results').querySelector('[data-key="' + focusId + '"]')?.focus();
     }
   }
 
   function selectOptions(control, values, selected, suffix = '') {
     control.replaceChildren(...[...new Set([...values, selected])].sort((left, right) => left - right).map((value) => {
-      const option = element('option', value + suffix);
+      const option = element('option', typeof suffix === 'function' ? suffix(value) : value + suffix);
       option.value = value;
       return option;
     }));
@@ -1851,11 +1863,12 @@
         action: 'favorite_alerts', key: 'favorite_weekend_alerts', error: 'camp-alert-error'};
   }
 
+  const people = (count) => count + (count === 1 ? ' person' : ' people');
   const alertWeeks = [4, 8, 12, 16, 24], groupSizes = Array.from({length: 8}, (_, index) => index + 1);
 
   function openAlertSettings(prefix, open) {
-    get(prefix + '-alert-options').hidden = !open;
-    get(prefix + '-alert-settings').setAttribute('aria-expanded', open);
+    get(prefix + '-options').hidden = !open;
+    get(prefix + '-settings').setAttribute('aria-expanded', open);
     syncTelegram();
   }
 
@@ -1866,7 +1879,9 @@
     selectOptions(horizon, alertWeeks, settings.weeks, ' weeks');
     if (group) selectOptions(group, groupSizes, settings.group_size);
     const prefix = group ? 'permit' : 'camp';
-    get(prefix + '-alert-summary').textContent = settings.weeks + 'w' + (group ? ' · ' + settings.group_size + ' ppl' : '');
+    get(prefix + '-alert-explainer').textContent = 'Messages you when a favorite ' + (group
+      ? 'has a Fri or Sat start open for ' + people(settings.group_size)
+      : 'has both Fri and Sat night open') + ' in the next ' + settings.weeks + ' weeks.';
   }
 
   async function updateFavoriteAlerts(type) {
@@ -1904,6 +1919,9 @@
     get('permit-reminders-enabled').checked = enabled;
     get('permit-reminders-weekends').checked = weekend_drops;
     get('permit-reminder-date').min = min_entry_date;
+    const dates = [weekend_drops && 'favorites’ weekend dates', targets.length && quantity(targets.length, 'target date')].filter(Boolean);
+    get('permit-reminder-explainer').textContent = 'Messages you at 6:55 a.m. Pacific the day booking opens for ' +
+      (dates.join(' and ') || 'dates you choose in Options') + '.';
     const picker = get('permit-reminder-permit');
     const selected = picker.value;
     picker.replaceChildren(...[{permit_id: '', name: 'Select a permit'}, ...permits].map(({permit_id, name}) => {
@@ -1967,51 +1985,44 @@
   }
 
   function renderFavoritePermits() {
-    get('permit-favorites-empty').hidden = Boolean(favoritePermits.length);
-    get('favorite-permit-chips').replaceChildren(...favoritePermits.map((permit) => {
-      const chip = element('div', undefined, 'chip-control');
-      const inspect = button(permit.name, () => inspectPermit(permit, true), 'inspect ghost');
-      inspect.setAttribute('aria-pressed', inspectedPermit && permitKey(inspectedPermit) === permit.id ? 'true' : 'false');
-      const remove = button('×', () => updateFavoritePermits({action: 'remove', id: permit.id}), 'remove ghost');
-      remove.setAttribute('aria-label', 'Remove ' + permit.name);
-      chip.append(inspect, remove);
-      return chip;
-    }));
+    renderFavoriteChips('permit', favoritePermits, browsePermit, {
+      key: permitKey, select: selectBrowsePermit,
+      remove: (permit) => updateFavoritePermits({action: 'remove', id: permitKey(permit)}),
+    });
+    get('permit-view').hidden = Boolean(browsePermit);
   }
 
   function renderExplorePermitResults() {
-    const saved = new Set(favoritePermits.map(({id}) => id));
-    get('permit-explore-results').replaceChildren(...explorePermits.map((permit) => {
-      const row = element('div', undefined, 'picker-row');
-      const inspect = button(undefined, () => inspectPermit(permit, true), 'result');
-      const title = element('div');
-      title.append(element('strong', permit.name), element('span', permitDetails(permit), 'muted'));
-      inspect.append(title);
-      const id = permitKey(permit), starred = saved.has(id);
-      const star = button(starred ? '★' : '☆', () =>
-        updateFavoritePermits(starred ? {action: 'remove', id} : {action: 'add', permit}, id), 'star');
-      star.dataset.permitKey = id;
-      star.setAttribute('aria-label', (starred ? 'Unfavorite ' : 'Favorite ') + permit.name);
-      star.setAttribute('aria-pressed', starred);
-      row.append(inspect, star);
-      return row;
-    }));
+    renderPickerRows(get('permit-browse-results'), explorePermits, favoritePermits, {
+      key: permitKey, detail: permitDetails, select: selectBrowsePermit, empty: 'No matching permits. Try another search or region.',
+      toggle: (permit, starred) => updateFavoritePermits(
+        starred ? {action: 'remove', id: permitKey(permit)} : {action: 'add', permit}, permitKey(permit)),
+    });
+  }
+
+  function selectBrowsePermit(permit) {
+    browsePermit = permit;
+    if (permit) rememberPermits([permit]);
+    permitDate = '';
+    get('permit-browse-query').value = '';
+    setExploreRegion('');
+    renderFavoritePermits();
+    refreshPermitRadar(true);
   }
 
   async function updateFavoritePermits(data, focusKey) {
     if (busy || !loaded) return;
     setBusy(true);
-    notice('permit-favorite-error');
     try {
       favoritePermits = (await api('favorite_permits', data)).favorite_permits;
       rememberPermits(favoritePermits);
       renderFavoritePermits();
-      renderExplorePermitResults();
+      if (explorePermits.length) renderExplorePermitResults();
+      refreshPermitRadar();
       if (permitReminders) await loadPermitReminders();
-      if (focusKey) get('permit-explore-results').querySelector('[data-permit-key="' + focusKey + '"]')?.focus();
+      if (focusKey) get('permit-browse-results').querySelector('[data-key="' + focusKey + '"]')?.focus();
       toast(data.action === 'remove' ? 'Favorite removed' : 'Permit favorited');
     } catch (error) {
-      notice('permit-favorite-error', error.message);
       toast(error.message);
     } finally {
       setBusy(false);
@@ -2021,14 +2032,12 @@
   function lookupExplorePermits() {
     clearTimeout(explorePermitTimer);
     const version = ++explorePermitVersion;
-    const q = get('explore-permit-query').value.trim();
-    const status = get('permit-explore-status');
+    const q = get('permit-browse-query').value.trim();
+    const container = get('permit-browse-results');
+    container.hidden = !q && !exploreRegion;
     explorePermits = [];
-    get('permit-explore-results').replaceChildren(skeleton('Finding permits'));
-    get('permit-picker-retry').hidden = true;
-    status.textContent = '';
-    status.className = 'muted';
-    status.setAttribute('role', 'status');
+    if (container.hidden) return;
+    container.replaceChildren(skeleton('Finding permits', 1));
     explorePermitTimer = setTimeout(async () => {
       try {
         const {results: found} = await api('permits', undefined, {q, region: exploreRegion});
@@ -2036,143 +2045,187 @@
         explorePermits = found;
         rememberPermits(found);
         if (activeTab === 'list') render();
-        permitPickerLoaded = true;
         renderExplorePermitResults();
-        status.textContent = found.length ? 'Tap a permit to inspect it, or star it to save it.' :
-          'No matching permits. Try another search or region.';
       } catch (error) {
-        if (version === explorePermitVersion) {
-          get('permit-explore-results').replaceChildren();
-          status.className = 'notice';
-          status.setAttribute('role', 'alert');
-          status.textContent = error.message;
-          get('permit-picker-retry').hidden = false;
-        }
+        if (version === explorePermitVersion) container.replaceChildren(
+          element('p', error.message, 'notice'), button('Retry permits', lookupExplorePermits, 'secondary'));
       }
     }, q ? 200 : 0);
   }
 
+  function setExploreRegion(region) {
+    exploreRegion = region;
+    for (const control of document.querySelectorAll('[data-explore-region]')) {
+      control.setAttribute('aria-pressed', control.dataset.exploreRegion === region);
+    }
+    lookupExplorePermits();
+  }
+
   function openExplorePermits() {
     if (!loaded) return;
-    if (!favoritePermits.length && !inspectedPermit) get('permit-explore-picker').open = true;
-    if (!inspectedPermit && favoritePermits.length) inspectPermit(favoritePermits[0]);
+    if (!permitReminders) loadPermitReminders();
+    refreshPermitRadar();
   }
 
-  function inspectPermit(permit, scroll = false) {
-    const changed = !inspectedPermit || permitKey(inspectedPermit) !== permitKey(permit);
-    if (changed) {
-      permitRangeStart = permitRangeEnd = '';
-      permitPickingEnd = false;
-    }
-    inspectedPermit = permit;
-    if (scroll) get('permit-explore-picker').open = false;
-    get('permit-calendar-heading').textContent = permit.name;
-    get('explore-permit-detail').textContent = permitDetails(permit);
-    get('explore-permit-booking').href = 'https://www.recreation.gov/permits/' + permit.permit_id + '/registration';
-    get('permit-calendar-panel').hidden = false;
-    renderFavoritePermits();
-    if (changed) refreshPermitCalendar();
-    if (scroll) {
-      permitDetailsOpen = true;
-      get('permit-calendar-heading').focus({preventScroll: true});
-      get('permit-favorites').scrollIntoView({block: 'start'});
-      syncTelegram();
-    }
+  function shownPermits() {
+    return browsePermit ? [browsePermit] : favoritePermits;
   }
 
-  async function refreshPermitCalendar() {
-    if (!inspectedPermit) return;
-    const version = ++availabilityVersion;
+  async function refreshPermitRadar(retry = false) {
+    if (exploreKind !== 'permit') return;
+    const version = ++permitRadarVersion, start = today();
     permitRequest?.abort();
     const request = permitRequest = new AbortController();
-    const {permit_id, division_id} = inspectedPermit;
-    const start_date = today();
-    const end_date = iso(monthAt(Date.parse(start_date), Number(get('permit-horizon').value)) - day);
-    permitAvailability = permitAvailabilityError = undefined;
-    renderPermitCalendar();
-    try {
-      const result = await api('permit_availability', undefined,
-        {permit_id, ...(division_id ? {division_id} : {}), start_date, end_date, group_size: permitBrowseSize}, request.signal);
-      if (version !== availabilityVersion) return;
-      permitAvailability = result;
-    } catch (error) {
-      if (version !== availabilityVersion) return;
-      permitAvailabilityError = error.message;
+    const permits = shownPermits();
+    // Trailheads on one permit share a single availability request.
+    const ids = [...new Set(permits.map(({permit_id}) => permit_id))].filter((id) => {
+      const entry = permitAvailability.get(id);
+      return !entry || entry.start !== start || entry.weeks < permitWeeks || (retry && entry.error);
+    });
+    if (ids.length) {
+      closePermitDetails = null;
+      get('permit-radar').replaceChildren(skeleton(browsePermit ? 'Checking ' + browsePermit.name : 'Checking favorite permits'));
     }
-    renderPermitCalendar();
+    const fetchedWeeks = permitWeeks;
+    const end_date = iso(Date.parse(start) + (fetchedWeeks * 7 - 1) * day);
+    for (const permit_id of ids) {
+      const entry = {start, weeks: fetchedWeeks};
+      try {
+        entry.result = await api('permit_availability', undefined,
+          {permit_id, start_date: start, end_date, group_size: 1}, request.signal);
+      } catch (error) {
+        entry.error = error.message;
+      }
+      if (version !== permitRadarVersion) return;
+      permitAvailability.set(permit_id, entry);
+    }
+    for (const {permit_id, division_id} of permits) {
+      if (division_id || permitDivisionsLoaded.has(permit_id)) continue;
+      try {
+        const {divisions} = await api('permit_divisions', undefined, {permit_id}, request.signal);
+        for (const {id, name} of divisions) if (name) trailheadNames.set(permit_id + ':' + id, name);
+        permitDivisionsLoaded.add(permit_id);
+      } catch { /* Trailheads fall back to their IDs. */ }
+      if (version !== permitRadarVersion) return;
+    }
+    renderPermitRadar();
   }
 
-  function pickPermitDate(value) {
-    if (permitPickingEnd && value >= permitRangeStart) {
-      permitRangeEnd = value;
-      permitPickingEnd = false;
-    } else {
-      permitRangeStart = permitRangeEnd = value;
-      permitPickingEnd = true;
+  function permitOpenings(permit, days, range, groupSize) {
+    const openings = new Map();
+    for (const {date, divisions} of days) {
+      if (date < range.start_date || date >= range.end_date) continue;
+      if (range.weekends_only === 'true' && ![5, 6].includes(new Date(date).getUTCDay())) continue;
+      const open = divisions.filter(({division_id, remaining}) => remaining >= groupSize &&
+        (!permit.division_id || division_id === permit.division_id));
+      if (open.length) openings.set(date, open);
     }
-    renderPermitCalendar();
-    get('permit-calendar-panel').querySelector('[data-date="' + value + '"]')?.focus();
+    return openings;
   }
 
-  function renderPermitCalendar() {
-    const current = today();
-    const firstGrid = get('permit-calendar-days');
-    const laterGrid = get('permit-calendar-later-days');
-    const counts = new Map(permitAvailability?.days.map(({date, open_count}) => [date, open_count]));
-    const firstMonth = monthAt(Date.parse(current));
-    const horizon = Number(get('permit-horizon').value);
-    get('permit-calendar-status').textContent = permitAvailabilityError || (permitAvailability
-      ? (permitAvailability.total_open_days ? quantity(permitAvailability.total_open_days, 'open date') :
-          'No openings in this range for this group size.')
-      : 'Checking availability…');
-    for (const grid of [firstGrid, laterGrid]) {
-      grid.classList.toggle('is-loading', !permitAvailability && !permitAvailabilityError);
-      grid.setAttribute('aria-busy', !permitAvailability && !permitAvailabilityError);
-      grid.replaceChildren();
+  function permitLink(permit) {
+    const link = element('a', 'Recreation.gov ↗', 'book');
+    link.href = 'https://www.recreation.gov/permits/' + permit.permit_id + '/registration';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    return link;
+  }
+
+  function permitOpeningRow(permit, divisions, date, combined) {
+    const row = element('article', undefined, 'site-row');
+    const top = element('div', undefined, 'site-top');
+    const title = element('div');
+    title.append(element('strong', combined ? permit.name : quantity(divisions.length, 'open trailhead')));
+    top.append(title, button(combined ? 'Track' : 'Track this date', () => watchPermit(permit, date)));
+    row.append(top);
+    showSiteRows(row, divisions, ({division_id, remaining}) => element('p',
+      (trailheadNames.get(permit.permit_id + ':' + division_id) || 'Trailhead #' + division_id) +
+      ' · ' + quantity(remaining, 'spot') + ' left', 'muted'));
+    if (combined) row.append(permitLink(permit));
+    return row;
+  }
+
+  function renderPermitRadar() {
+    const radar = get('permit-radar');
+    const permits = shownPermits();
+    closePermitDetails = null;
+    radar.replaceChildren();
+    if (!permits.length) {
+      const empty = element('article', undefined, 'panel empty');
+      empty.append(element('h3', 'No favorite permits yet'),
+        element('p', 'Search for any permit above or star favorites to see open dates together.', 'muted'),
+        button('Add a Favorite', () => get('permit-browse-query').focus(), 'primary'));
+      radar.append(empty);
+      return;
     }
-    laterGrid.hidden = horizon === 1;
-    get('permit-calendar-retry').hidden = !permitAvailabilityError;
-    get('permit-calendar-selection').textContent = !permitRangeStart ? 'Choose the first date to track' :
-      permitRangeStart === permitRangeEnd
-        ? dateFormat.format(Date.parse(permitRangeStart)) + (permitPickingEnd ? ' · Pick an end date or track one day' : '')
-        : dateFormat.format(Date.parse(permitRangeStart)) + ' – ' + dateFormat.format(Date.parse(permitRangeEnd));
-    get('track-permit-dates').textContent = permitRangeStart ? 'Track these dates' : 'Track';
-    for (let offset = 0; offset < horizon; offset++) {
-      const grid = offset ? laterGrid : firstGrid;
-      const month = monthAt(firstMonth, offset);
-      const heading = element('strong', monthFormat.format(month));
-      heading.style.gridColumn = '1 / -1';
-      grid.append(heading);
-      for (const label of ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) grid.append(element('span', label, 'weekday'));
-      for (let stamp = firstCalendarDay(month, current); stamp < monthAt(month, 1); stamp += day) {
-        const value = iso(stamp), count = counts.get(value);
-        const interior = value > permitRangeStart && value < permitRangeEnd;
-        const dayButton = button(undefined, () => pickPermitDate(value),
-          ['calendar-day', count > 0 && (count > 3 ? 'many' : 'some'), interior && 'in-range'].filter(Boolean).join(' '));
-        dayButton.append(element('span', String(new Date(stamp).getUTCDate())));
-        dayButton.append(element('small', count ?? '–', count > 0 ? 'open-count' : ''));
-        dayButton.dataset.date = value;
-        dayButton.style.gridColumnStart = new Date(stamp).getUTCDay() + 1;
-        dayButton.disabled = value < current;
-        dayButton.setAttribute('aria-pressed', value === permitRangeStart || value === permitRangeEnd);
-        dayButton.setAttribute('aria-label', dateWithYear.format(stamp) +
-          (count === undefined ? ', availability unknown' : ', ' + quantity(count, 'matching trailhead')));
-        grid.append(dayButton);
+    const range = radarRange(today(), permitWeeks, get('permit-calendar-weekends').checked);
+    const jobs = permits.map((permit) => {
+      const {result, error} = permitAvailability.get(permit.permit_id);
+      return {permit, error, openings: result && permitOpenings(permit, result.days, range, permitBrowseSize)};
+    });
+    if (!browsePermit && permitView === 'combined') {
+      renderCombinedPermits(radar, range, jobs);
+      return;
+    }
+    for (const {permit, openings, error} of jobs) {
+      const card = element('article', undefined, 'panel radar-card');
+      const top = element('div', undefined, 'radar-top');
+      const title = element('div');
+      title.append(element('h3', permit.name), element('p', permitDetails(permit), 'muted'));
+      top.append(title, element('span', error ? 'Unavailable' : openings.size ? quantity(openings.size, 'open date') :
+        'No openings in ' + permitWeeks + ' weeks', 'chip'));
+      const actions = element('div', undefined, 'radar-actions');
+      const id = permitKey(permit);
+      actions.append(button('Track', () => watchPermit(permit), 'primary'), permitLink(permit),
+        favoritePermits.some((favorite) => permitKey(favorite) === id)
+          ? button('Remove favorite', () => updateFavoritePermits({action: 'remove', id}), 'danger-text')
+          : button('Add favorite', () => updateFavoritePermits({action: 'add', permit})));
+      card.append(top, actions);
+      radar.append(card);
+      if (error) card.append(element('p', error, 'muted'), button('Retry availability', () => refreshPermitRadar(true)));
+      else overviewCalendar(card, range, {
+        counts: new Map([...openings].map(([date, divisions]) => [date, divisions.length])),
+        noun: 'open trailhead', selected: browsePermit ? permitDate : '', inCard: true,
+        onSelect: (date, close) => { if (browsePermit) permitDate = date; closePermitDetails = close; },
+        details: (date) => [permitOpeningRow(permit, openings.get(date), date)],
+      });
+    }
+  }
+
+  function renderCombinedPermits(radar, range, jobs) {
+    const unavailable = jobs.filter(({error}) => error);
+    if (unavailable.length) {
+      const warning = element('div', undefined, 'panel stack');
+      warning.append(element('p', 'Could not check: ' + unavailable.map(({permit}) => permit.name).join(', ') + '.', 'muted'),
+        button('Retry availability', () => refreshPermitRadar(true)));
+      radar.append(warning);
+      if (unavailable.length === jobs.length) return;
+    }
+    const byDate = new Map();
+    for (const {permit, openings} of jobs) {
+      for (const [date, divisions] of openings || []) {
+        if (!byDate.has(date)) byDate.set(date, []);
+        byDate.get(date).push({permit, divisions});
       }
     }
-    syncTelegram();
+    overviewCalendar(radar, range, {
+      counts: new Map([...byDate].map(([date, permits]) => [date, new Set(permits.flatMap(({permit, divisions}) =>
+        divisions.map(({division_id}) => permit.permit_id + ':' + division_id))).size])),
+      noun: 'open trailhead', partial: unavailable.length ? ' among checked permits' : '', selected: permitDate,
+      onSelect: (date, close) => { permitDate = date; closePermitDetails = close; },
+      details: (date) => byDate.get(date).map(({permit, divisions}) => permitOpeningRow(permit, divisions, date, true)),
+    });
   }
 
-  function trackPermitDates() {
-    if (!inspectedPermit) return;
+  function watchPermit(permit, date) {
     resetSearchForm();
     setKind('permit', false);
-    selectPermit(inspectedPermit, undefined, false);
+    selectPermit(permit, undefined, false);
     get('group-size').value = permitBrowseSize;
-    if (permitRangeStart) {
-      start.value = permitRangeStart;
-      end.value = permitRangeEnd;
-      calendarMonth = monthAt(Date.parse(permitRangeStart));
+    if (date) {
+      start.value = end.value = date;
+      calendarMonth = monthAt(Date.parse(date));
+      pickingEnd = false;
     }
     dateSummary();
     openTracking();
@@ -2180,8 +2233,8 @@
 
   function setPermitBrowseSize(size) {
     permitBrowseSize = size;
-    selectOptions(get('permit-browse-group'), Array.from({length: 99}, (_, index) => index + 1), size);
-    refreshPermitCalendar();
+    selectOptions(get('permit-browse-group'), Array.from({length: 99}, (_, index) => index + 1), size, people);
+    if (loaded) refreshPermitRadar();
   }
 
   function nightSummary(clamp = false) {
@@ -2549,7 +2602,7 @@
   for (const type of ['campground', 'permit']) {
     const {toggle, weeks: horizon, group} = favoriteAlertControls(type);
     const prefix = group ? 'permit' : 'camp';
-    get(prefix + '-alert-settings').addEventListener('click', () => openAlertSettings(prefix, get(prefix + '-alert-options').hidden));
+    get(prefix + '-alert-settings').addEventListener('click', () => openAlertSettings(prefix + '-alert', get(prefix + '-alert-options').hidden));
     for (const control of [toggle, horizon, group].filter(Boolean)) {
       control.addEventListener('change', () => updateFavoriteAlerts(type));
     }
@@ -2559,6 +2612,8 @@
     updatePermitReminders({action: 'settings', enabled: event.target.checked}));
   get('permit-reminders-weekends').addEventListener('change', (event) =>
     updatePermitReminders({action: 'settings', weekend_drops: event.target.checked}));
+  get('permit-reminder-settings').addEventListener('click', () =>
+    openAlertSettings('permit-reminder', get('permit-reminder-options').hidden));
   get('permit-reminder-form').addEventListener('submit', (event) => {
     event.preventDefault();
     updatePermitReminders({action: 'add', permit_id: get('permit-reminder-permit').value,
@@ -2574,27 +2629,29 @@
       if (exploreKind === 'permit') openExplorePermits();
     });
   }
-  const exploreRegions = [...document.querySelectorAll('[data-explore-region]')];
-  for (const control of exploreRegions) {
-    control.addEventListener('click', () => {
-      exploreRegion = control.dataset.exploreRegion;
-      for (const region of exploreRegions) region.setAttribute('aria-pressed', region === control);
-      lookupExplorePermits();
+  for (const control of document.querySelectorAll('[data-explore-region]')) {
+    control.addEventListener('click', () =>
+      setExploreRegion(control.dataset.exploreRegion === exploreRegion ? '' : control.dataset.exploreRegion));
+  }
+  get('permit-browse-query').addEventListener('input', lookupExplorePermits);
+  for (const prefix of ['camp', 'permit']) {
+    get(prefix + '-favorites-expand').addEventListener('click', ({target}) => {
+      const expanded = get(prefix + '-browse-chips').classList.toggle('is-expanded');
+      target.setAttribute('aria-expanded', expanded);
+      target.setAttribute('aria-label', expanded ? 'Show fewer favorites' : 'Show all favorites');
+      target.textContent = expanded ? '▴' : '▾';
     });
   }
-  get('explore-permit-query').addEventListener('input', lookupExplorePermits);
-  get('permit-explore-picker').addEventListener('toggle', ({target}) => {
-    if (target.open && !permitPickerLoaded) lookupExplorePermits();
+  get('permit-horizon').addEventListener('change', ({target}) => {
+    permitWeeks = Number(target.value);
+    if (loaded) refreshPermitRadar();
   });
-  get('permit-picker-retry').addEventListener('click', lookupExplorePermits);
-  get('track-permit-dates').addEventListener('click', trackPermitDates);
-  get('permit-month-note').prepend(availabilityLegend());
-  get('permit-calendar-retry').addEventListener('click', refreshPermitCalendar);
-  get('permit-horizon').addEventListener('change', refreshPermitCalendar);
-  get('permit-browse-group').addEventListener('change', ({target}) => {
-    permitBrowseSize = Number(target.value);
-    refreshPermitCalendar();
+  get('permit-view').addEventListener('change', ({target}) => {
+    permitView = target.value;
+    if (loaded) refreshPermitRadar();
   });
+  get('permit-browse-group').addEventListener('change', ({target}) => setPermitBrowseSize(Number(target.value)));
+  get('permit-calendar-weekends').addEventListener('change', () => { if (loaded) refreshPermitRadar(); });
   get('radar-weekends').addEventListener('change', renderRadar);
   get('radar-horizon').addEventListener('change', (event) => {
     weeks = Number(event.target.value);
@@ -2724,8 +2781,6 @@
     alertSettings.permit = response.favorite_permit_weekend_alerts || alertSettings.permit;
     renderFavoriteAlerts('campground');
     renderFavoriteAlerts('permit');
-    get('permit-initial-state').replaceChildren();
-    get('permit-explore-content').hidden = false;
     renderFavoritePermits();
     renderBrowseParks();
     renderCampgroundSelection();
@@ -2740,7 +2795,7 @@
     notice('list-error');
     if (!loaded) {
       get('radar').replaceChildren(skeleton('Loading favorite places'));
-      get('permit-initial-state').replaceChildren(skeleton('Loading favorite permits'));
+      get('permit-radar').replaceChildren(skeleton('Loading favorite permits'));
       list.replaceChildren(skeleton('Loading your searches'));
     }
     try {
@@ -2753,9 +2808,7 @@
       notice('form-error', error.message);
       list.replaceChildren(button('Retry', load, 'retry'));
       get('radar').replaceChildren(element('p', error.message, 'notice'), button('Retry', load, 'retry'));
-      const banner = element('p', 'Could not load Permit Explore. ' + error.message, 'notice');
-      banner.setAttribute('role', 'alert');
-      get('permit-initial-state').replaceChildren(banner, button('Retry', load, 'retry'));
+      get('permit-radar').replaceChildren(element('p', error.message, 'notice'), button('Retry', load, 'retry'));
     } finally {
       setBusy(false);
     }
