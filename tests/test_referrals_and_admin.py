@@ -198,6 +198,40 @@ def test_admin_summary_and_revoke(app, monkeypatch):
     assert configs[124]["permit_release_reminders"] is False
 
 
+def test_revoke_invalidates_only_unused_invites_from_removed_member(app):
+    request, webhook, send, _, state, _ = app
+    friend_code, _ = create_invite(request)
+    assert webhook(f"/start ref_{friend_code}") == 200
+    used, _ = create_invite(request, FRIEND)
+    assert webhook(f"/start ref_{used}", SECOND) == 200
+    unused, _ = create_invite(request, FRIEND)
+    stale_invite = deepcopy(state["invites"][unused])
+    other, _ = create_invite(request, SECOND)
+
+    status, summary = request("admin_revoke", {"user_id": FRIEND["id"]})
+    assert status == 200 and summary["pending_invites"] == 1
+    assert unused not in state["invites"]
+    assert state["invites"][used]["used_by"] == SECOND["id"]
+    assert state["invites"][other]["used_by"] is None
+
+    for restore_stale_invite in (False, True):
+        if restore_stale_invite:
+            state["invites"][unused] = stale_invite
+        stranger = {"id": 126}
+        assert webhook(f"/start ref_{unused}", stranger) == 200
+        assert send.call_args.args[:2] == (stranger["id"], access_control.INVALID_INVITE)
+        assert "126" not in state["users"]
+
+
+def test_invite_from_removed_admin_is_not_redeemable(app, monkeypatch):
+    request, webhook, send, _, state, _ = app
+    code, _ = create_invite(request)
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "190")
+    assert webhook(f"/start ref_{code}") == 200
+    assert send.call_args.args[:2] == (FRIEND["id"], access_control.INVALID_INVITE)
+    assert state["invites"][code]["used_by"] is None
+
+
 def test_search_cap_shared_between_telegram_and_mini_app(app):
     request, webhook, send, _, _, configs = app
     start, end = (datetime.now(timezone.utc).date() + timedelta(days=n) for n in (1, 3))
