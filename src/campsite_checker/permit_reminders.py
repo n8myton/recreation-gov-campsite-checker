@@ -127,7 +127,7 @@ def send_reminders(s3, bucket, user_id, config, day, send_message):
         dates = "\n".join(f"{window}: {', '.join(map(str, sorted(days)))}" for window, days in windows.items())
         text = (
             f"🏔️ {name}\nPermit release window opens at 7:00 a.m. Pacific today.\n"
-            f"{dates}\nBook: https://www.recreation.gov/permits/{permit_id}/registration"
+            f"{dates}\nBook: https://www.recreation.gov/permits/{permit_id}"
         )
         # Keep the claim even if Telegram fails: a timed-out request may already have delivered.
         try:

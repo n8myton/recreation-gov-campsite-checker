@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 
 import mini_app
+from permit_reminders import matching_releases
 import sierra_permits
 import telegram_handler
 
@@ -602,6 +603,73 @@ def test_search_lifecycle(app, valid_search):
     assert removed["statusCode"] == 200
     assert json.loads(removed["body"]) == {"searches": []}
     assert storage["searches"] == []
+
+
+def test_weekend_drops_switch_is_off_and_editable_with_release_reminders_off(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the weekend drops switch.")
+    request, *_ = app
+    html = request()["body"]
+    controls = html[html.index("  function syncPermitReminderControls("):
+                    html.index("  async function loadPermitReminders(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const inputs = new Map();
+      const get = (id) => {
+        if (!inputs.has(id)) inputs.set(id, {querySelectorAll: () => [], replaceChildren() {}});
+        return inputs.get(id);
+      };
+      let busy = false, permitRemindersLoading = false, permitReminders;
+      const element = () => ({});
+    """ + controls + """
+      const weekend = get('permit-reminders-weekends');
+      syncPermitReminderControls();
+      assert.equal(weekend.disabled, true);
+      permitReminders = {enabled: false, weekend_drops: true, targets: [], permits: []};
+      renderPermitReminders();
+      assert.equal(weekend.disabled, false);
+      assert.equal(weekend.checked, false);
+      permitReminders.enabled = true;
+      renderPermitReminders();
+      assert.equal(weekend.checked, true);
+      busy = true;
+      syncPermitReminderControls();
+      assert.equal(weekend.disabled, true);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+    payload = {"action": "settings", "weekend_drops": False}
+    assert request("POST", "permit_reminders", payload)["statusCode"] == 200
+    saved = json.loads(request(action="permit_reminders")["body"])
+    assert saved["enabled"] is False
+    assert saved["weekend_drops"] is False
+
+
+def test_turning_on_weekend_drops_enables_release_reminders(app):
+    request, _, _, _, storage = app
+    storage["favorite_permits"] = [
+        {"id": "233262", "permit_id": "233262", "name": "Inyo Wilderness"},
+    ]
+    assert json.loads(request(action="permit_reminders")["body"])["enabled"] is False
+
+    response = request("POST", "permit_reminders", {"action": "settings", "weekend_drops": True})
+    assert response["statusCode"] == 200
+    state = json.loads(request(action="permit_reminders")["body"])
+    assert json.loads(response["body"]) == state
+    assert state["enabled"] is True
+    assert state["weekend_drops"] is True
+    assert matching_releases(storage, date(2026, 5, 1)) == {
+        "233262": {"6-month rolling": {date(2026, 10, 31)}, "2-week walk-up": {date(2026, 5, 15)}},
+    }
+
+    response = request("POST", "permit_reminders", {"action": "settings", "weekend_drops": False})
+    assert response["statusCode"] == 200
+    state = json.loads(response["body"])
+    assert state["enabled"] is True
+    assert state["weekend_drops"] is False
+    assert matching_releases(storage, date(2026, 5, 1)) == {}
 
 
 def test_permit_reminder_settings_and_target_lifecycle(app):

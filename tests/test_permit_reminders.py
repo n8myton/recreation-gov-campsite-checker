@@ -252,7 +252,7 @@ def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     text = notify.call_args_list[0].args[2]
     assert "6-month rolling: 2026-10-31, 2026-11-01" in text
     assert "2-week walk-up: 2026-05-15" in text
-    assert "https://www.recreation.gov/permits/233262/registration" in text
+    assert text.splitlines()[-1] == "Book: https://www.recreation.gov/permits/233262"
 
     monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 5, 2, 6, 55, tzinfo=recgov.PACIFIC))
     assert notifications_sent() == 2

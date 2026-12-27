@@ -62,7 +62,7 @@ def test_permit_release_reminder_records_only_successful_delivery(monkeypatch, d
         assert entry["type"] == "reminder"
         assert entry["title"] == "Permit release reminder"
         assert "2027-07-16" in entry["message"]
-        assert entry["url"] == "https://www.recreation.gov/permits/445859/registration"
+        assert entry["url"] == "https://www.recreation.gov/permits/445859"
 
 
 @pytest.fixture
