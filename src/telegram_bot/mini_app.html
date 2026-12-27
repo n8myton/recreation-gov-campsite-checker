@@ -421,7 +421,7 @@
       </div>
       <p id="permit-reminder-explainer" class="muted">Messages you at 6:55 a.m. Pacific the day booking opens.</p>
       <div id="permit-reminder-options" class="alert-options" hidden>
-        <label class="option"><span>Weekend drops<span class="muted">Friday and Saturday entry dates for favorite permits.</span></span>
+        <label class="option"><span>Weekend drops<span class="muted">Friday and Saturday entry dates for favorite permits. Turning this on also turns on Booking reminders.</span></span>
           <input id="permit-reminders-weekends" type="checkbox" role="switch" disabled></label>
         <strong>Target dates</strong>
         <div id="permit-reminder-targets" class="stack" aria-live="polite"></div>
@@ -879,7 +879,7 @@
           element('h3', entry.title), time, element('p', entry.message.slice(0, 280), 'activity-message'));
         if (/^https:\/\/www\.recreation\.gov\//.test(entry.url)) {
           const link = element('a', 'Recreation.gov ↗', 'book');
-          link.href = entry.url;
+          link.href = entry.url.replace(/^(https:\/\/www\.recreation\.gov\/permits\/[0-9]+)\/registration\/?$/, '$1');
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
           card.append(link);
@@ -1907,7 +1907,7 @@
   function syncPermitReminderControls() {
     const unavailable = busy || !permitReminders || permitRemindersLoading;
     get('permit-reminders-enabled').disabled = unavailable;
-    get('permit-reminders-weekends').disabled = unavailable || !permitReminders?.enabled;
+    get('permit-reminders-weekends').disabled = unavailable;
     for (const id of ['permit-reminder-permit', 'permit-reminder-date', 'permit-reminder-add']) {
       get(id).disabled = unavailable;
     }
@@ -1917,9 +1917,9 @@
   function renderPermitReminders() {
     const {enabled, weekend_drops, targets, permits, min_entry_date} = permitReminders;
     get('permit-reminders-enabled').checked = enabled;
-    get('permit-reminders-weekends').checked = weekend_drops;
+    get('permit-reminders-weekends').checked = enabled && weekend_drops;
     get('permit-reminder-date').min = min_entry_date;
-    const dates = [weekend_drops && 'favorites’ weekend dates', targets.length && quantity(targets.length, 'target date')].filter(Boolean);
+    const dates = [enabled && weekend_drops && 'favorites’ weekend dates', targets.length && quantity(targets.length, 'target date')].filter(Boolean);
     get('permit-reminder-explainer').textContent = 'Messages you at 6:55 a.m. Pacific the day booking opens for ' +
       (dates.join(' and ') || 'dates you choose in Options') + '.';
     const picker = get('permit-reminder-permit');
@@ -2125,7 +2125,7 @@
 
   function permitLink(permit) {
     const link = element('a', 'Recreation.gov ↗', 'book');
-    link.href = 'https://www.recreation.gov/permits/' + permit.permit_id + '/registration';
+    link.href = 'https://www.recreation.gov/permits/' + permit.permit_id;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     return link;
