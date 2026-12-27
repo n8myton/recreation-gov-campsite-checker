@@ -103,12 +103,14 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert "My Searches" in html["body"]
     assert 'id="allow-mixed-sites" type="checkbox"' in html["body"]
     assert "Allow splitting across sites" in html["body"]
-    assert 'data-radar-view="combined"' in html["body"]
-    assert 'data-radar-view="campgrounds"' in html["body"]
-    assert 'data-weeks="24"' in html["body"]
+    assert 'id="radar-view"' in html["body"]
+    assert '<option value="combined">' in html["body"]
+    assert '<option value="campgrounds">' in html["body"]
+    assert 'id="radar-horizon"' in html["body"]
+    assert '<option value="24">6 months' in html["body"]
     assert 'id="favorite-submit"' in html["body"]
     assert 'id="favorite-done"' in html["body"]
-    assert "Fri–Sat alerts for favorites" in html["body"]
+    assert "Fri–Sat alerts" in html["body"]
     for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
                    'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
                    'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
@@ -152,12 +154,42 @@ def test_search_form_builds_campground_and_permit_payloads(app):
       assert.equal(Object.hasOwn(searchPayload(), 'nights'), false);
       editing = {name: 'Weekend'};
       assert.equal(searchPayload().nights, null);
+      end.value = '';
+      assert.throws(searchPayload, /Choose both dates/);
+      end.value = start.value;
+      assert.throws(searchPayload, /Check-out must be after check-in/);
+      end.value = '2027-01-03';
       kind = 'permit';
       assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
         search_type: 'permit', permit_id: '445856', division_ids: ['8561', '8562'], group_size: 3, weekends_only: false});
       ids = ['invalid'];
       assert.throws(searchPayload, /numeric division IDs/);
       assert.equal(controls['manual-permit'].open, true);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_mobile_theme_colors_preserve_readable_contrast(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise inline theme handling.")
+    request, *_ = app
+    html = request()["body"]
+    helpers = html[html.index("  function colorChannels("):html.index("  const syncTheme")]
+    script = "const assert = require('node:assert/strict');\n" + helpers + """
+      const ratio = (a, b) => (Math.max(luminance(a), luminance(b)) + .05) / (Math.min(luminance(a), luminance(b)) + .05);
+      const color = colorChannels;
+      const white = color('#fff'), black = color('#000');
+      assert.deepEqual(readableColor(white, black), white);
+      assert.equal(color('transparent'), null);
+      for (const [fg, ...backgrounds] of [
+        ['#fff', '#5288c1'], ['#fff', '#4795d2'], ['#d65d64', '#fff', '#f1f5f2'],
+        ['#51685e', '#182923', '#24332d'], ['#db5e62', '#282e37'],
+      ]) {
+        const bg = backgrounds.map(color), adjusted = readableColor(color(fg), ...bg);
+        assert.ok(bg.every((surface) => ratio(adjusted, surface) >= 4.5));
+      }
     """
     completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
     assert completed.returncode == 0, completed.stderr
@@ -171,7 +203,7 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
     html = request()["body"]
     radar = html[html.index("  function radarRange("):html.index("  function renderCombined(")]
     handlers = html[html.index("  get('radar-weekends').addEventListener"):
-                    html.index("  for (const control of document.querySelectorAll('[data-radar-view]'))")]
+                    html.index("  get('radar-view').addEventListener")]
     script = """
       const assert = require('node:assert/strict');
       const day = 86400000, today = () => '2027-01-01';
@@ -180,15 +212,12 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
       let radarData, radarVersion = 0, radarDate = '', radarView = 'combined', loaded = true, weeks = 4;
       let display, simulateError = false;
       const checkbox = {checked: false, addEventListener: (_type, handle) => checkbox.change = handle};
-      const horizonClicks = new Map();
-      const horizons = [2, 6].map((n) => ({
-        dataset: {weeks: String(n)}, setAttribute() {}, addEventListener: (_type, handle) => horizonClicks.set(n, handle),
-      }));
-      const document = {querySelectorAll: () => horizons};
+      const horizon = {addEventListener: (_type, handle) => horizon.change = handle};
       const radar = {replaceChildren() {}, append() {}};
-      const get = (id) => id === 'radar-weekends' ? checkbox : radar;
+      const get = (id) => ({'radar-weekends': checkbox, 'radar-horizon': horizon, radar})[id];
       const element = () => ({append() {}});
       const button = () => ({});
+      const skeleton = () => ({});
       const days = ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-18']
         .map((date) => ({date, open_count: 1}));
       const sites = [
@@ -219,11 +248,11 @@ def test_explore_filters_cached_nights_and_sites_without_refetching(app):
         checkbox.checked = false;
         checkbox.change();
         assert.equal(display.jobs[0].result.total_open_sites, 2);
-        horizonClicks.get(2)();
+        horizon.change({target: {value: '2'}});
         assert.equal(calls.length, 1);
         assert.equal(display.range.end_date, '2027-01-15');
         assert.equal(display.jobs[0].result.total_open_sites, 1);
-        horizonClicks.get(6)();
+        horizon.change({target: {value: '6'}});
         assert.equal(calls.length, 2);
         await new Promise(setImmediate);
         favorites[0] = {id: '2'};
