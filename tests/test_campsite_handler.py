@@ -288,3 +288,79 @@ def test_scheduled_favorite_weekends_persist_and_notify_for_new_combos(search, m
     campground.side_effect = RuntimeError("429: Too Many Requests")
     assert check(0)["favorite_weekends"] == ["42:2026-07-10"]
     assert s3.put_object.call_count == 3
+
+
+def test_build_favorite_permit_weekend_searches():
+    config = {
+        "favorite_permits": [
+            {"permit_id": "445856", "division_id": "8562", "permit_name": "Humboldt-Toiyabe"},
+            {"permit_id": "445856", "division_id": "8561"},
+            {"permit_id": "233262", "division_id": "451"},
+            {"permit_id": "233262", "division_id": None},
+        ],
+        "favorite_permit_weekend_alerts": {
+            "enabled": True, "weeks": 2, "group_size": 3,
+            "last_availability_states": {"445856": {"has_sites": True}},
+        },
+    }
+    reference = date(2026, 7, 2)
+    hulk, inyo = handler.build_favorite_permit_weekend_searches(config, reference)
+    assert hulk == {
+        "name": "Humboldt-Toiyabe · Favorite permits (Fri–Sat)", "search_type": "permit",
+        "permits": ["445856"], "division_ids": ["8562", "8561"], "start_date": "2026-07-02",
+        "end_date": "2026-07-16", "weekends_only": True, "group_size": 3,
+        "last_availability_state": {"has_sites": True},
+    }
+    assert inyo["division_ids"] == []
+    assert inyo["last_availability_state"] is None
+    assert handler.build_favorite_permit_weekend_searches({**config, "favorite_permits": []}, reference) == []
+    assert handler.build_favorite_permit_weekend_searches({"favorite_permits": config["favorite_permits"]},
+                                                         reference) == []
+
+
+def test_scheduled_favorite_permits_alert_for_new_dates_and_preserve_latest_config(monkeypatch):
+    config = {
+        "_user_id": "123",
+        "favorite_permits": [{"permit_id": "445856", "division_id": "8562"}],
+        "favorite_permit_weekend_alerts": {"enabled": True},
+    }
+    monkeypatch.setenv("CONFIG_BUCKET", "bucket")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler.recgov, "today", lambda: date(2026, 7, 2))
+    monkeypatch.setattr(handler.recgov, "is_quiet_hours", lambda: False)
+    s3 = Mock()
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": "users/telegram_123.json"}]}
+    s3.get_object.side_effect = lambda **_: {"Body": BytesIO(json.dumps(config).encode())}
+    monkeypatch.setattr(handler.boto3, "client", Mock(return_value=s3))
+    save = Mock(side_effect=lambda _, __, updated: config.update(updated) is None)
+    monkeypatch.setattr(handler, "save_user_config", save)
+    send = Mock(return_value={"ok": True})
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+    upstream = Mock()
+    monkeypatch.setattr(handler.RecreationClient, "get_permit_availability", upstream)
+    monkeypatch.setattr(handler.RecreationClient, "get_permit_content", lambda _: {
+        "name": "Humboldt-Toiyabe", "divisions": {"8562": {"name": "Little Slide Canyon"}},
+    })
+
+    def check(quotas, alert_count):
+        upstream.return_value = {"8562": quotas}
+        response = handler.campsite_checker_handler({}, None)
+        assert response["statusCode"] == 200
+        summary = json.loads(response["body"])
+        assert summary["total_searches"] == 1
+        assert summary["notifications_sent"] == alert_count
+        return config["favorite_permit_weekend_alerts"].get("last_availability_states", {})
+
+    state = check({"2026-07-03": 2, "2026-07-04": 1, "2026-07-05": 3}, 1)
+    assert state["445856"]["favorite_permit_dates"] == ["8562:2026-07-03"]
+    assert check({"2026-07-03": 2}, 0) == state
+    assert check({"2026-07-11": 2}, 1)["445856"]["favorite_permit_dates"] == ["8562:2026-07-11"]
+    assert "A Friday or Saturday permit just opened" in send.call_args.args[2]
+    assert save.call_count == 2
+
+    latest = {**config, "favorite_permits": []}
+    s3.get_object.side_effect = [
+        {"Body": BytesIO(json.dumps(snapshot).encode())} for snapshot in (config, latest)
+    ]
+    assert check({}, 0)["445856"]["favorite_permit_dates"] == ["8562:2026-07-11"]
+    assert save.call_count == 2

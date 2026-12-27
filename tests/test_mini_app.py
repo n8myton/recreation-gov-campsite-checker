@@ -109,6 +109,10 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert 'id="favorite-submit"' in html["body"]
     assert 'id="favorite-done"' in html["body"]
     assert "Fri–Sat alerts for favorites" in html["body"]
+    for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
+                   'data-explore-kind="permit"', 'id="favorite-permit-alerts"',
+                   'id="track-permit-dates"', 'id="edit-dialog"', 'id="add-all-favorites"'):
+        assert marker in html["body"]
     preflight = request("OPTIONS", v2=True, path="/prod/api/searches", auth=False)
     assert preflight["statusCode"] == 204
     assert preflight["body"] == ""
@@ -117,6 +121,42 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert request(path="/prod/api/")["statusCode"] == 404
     assert request(action="")["statusCode"] == 404
     assert request("GET", "delete")["statusCode"] == 405
+
+
+def test_search_form_builds_campground_and_permit_payloads(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the inline search form.")
+    request, *_ = app
+    html = request()["body"]
+    payload = html[html.index("  function searchPayload("):html.index("  form.addEventListener('submit'")]
+    direct_id = html[html.index("  function directId("):html.index("  function permitDetails(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const nameInput = {value: 'Weekend'}, start = {value: '2027-01-01'}, end = {value: '2027-01-03'};
+      const nights = {value: '2'}, weekends = {checked: true}, selectedParks = new Map();
+      const campground = {value: '', focus() {}}, permitInput = {value: '445856', focus() {}};
+      const controls = {'allow-mixed-sites': {checked: true}, 'group-size': {value: '3'},
+        'permit-weekends': {checked: false}, 'manual-permit': {}, 'division-ids': {focus() {}}};
+      const get = (id) => controls[id];
+      let kind = 'campground', ids = ['8561', '8562'];
+      const divisionIds = () => ids;
+    """ + direct_id + payload + """
+      assert.throws(searchPayload, /Select a campground/);
+      selectedParks.set('232471', {});
+      selectedParks.set('232447', {});
+      campground.value = 'https://www.recreation.gov/camping/campgrounds/232471';
+      assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
+        parks: ['232471', '232447'], weekends_only: true, allow_mixed_sites: true, nights: 2});
+      kind = 'permit';
+      assert.deepEqual(searchPayload(), {name: 'Weekend', start_date: '2027-01-01', end_date: '2027-01-03',
+        search_type: 'permit', permit_id: '445856', division_ids: ['8561', '8562'], group_size: 3, weekends_only: false});
+      ids = ['invalid'];
+      assert.throws(searchPayload, /numeric division IDs/);
+      assert.equal(controls['manual-permit'].open, true);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
 
 
 def test_explore_filters_cached_nights_and_sites_without_refetching(app):
@@ -341,6 +381,8 @@ def test_search_lifecycle(app, valid_search):
     assert json.loads(first["body"]) == {
         "searches": [], "archived_searches": [], "favorites": [], "user": USER,
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
+        "favorite_permits": [],
+        "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
     }
     load.assert_called_once_with("bucket", USER["id"])
 
@@ -380,7 +422,182 @@ def test_searches_includes_archived_searches(app):
     assert json.loads(request(action="searches")["body"]) == {
         "searches": [], "archived_searches": [archived], "favorites": [], "user": USER,
         "favorite_weekend_alerts": {"enabled": False, "weeks": 12},
+        "favorite_permits": [],
+        "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
     }
+
+
+def test_update_campground_search(app, valid_search):
+    request, _, save, _, storage = app
+    existing = mini_app.new_search(valid_search, valid_search["name"])
+    existing.update(enabled=False, last_availability_state={"has_sites": True}, priority="high")
+    storage["searches"] = [existing]
+    dates = {
+        "start_date": (date.fromisoformat(existing["start_date"]) + timedelta(days=7)).isoformat(),
+        "end_date": (date.fromisoformat(existing["end_date"]) + timedelta(days=7)).isoformat(),
+    }
+    update = {"original_name": "upper pines", "name": "Yosemite", "parks": [
+        "232471", "https://www.recreation.gov/camping/campgrounds/232447", "232471",
+    ], **dates, "nights": 2, "weekends_only": True, "allow_mixed_sites": True}
+    response = request("POST", path="/api/update", body=update)
+    expected = {
+        **existing, "name": "Yosemite", "parks": ["232471", "232447"], **dates, "nights": 2,
+        "weekends_only": True, "allow_mixed_sites": True, "last_availability_state": None,
+    }
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"search": expected, "searches": [expected]}
+    assert existing["last_availability_state"] == {"has_sites": True}
+    fallback = request("POST", "update", {"name": "Yosemite", "park_id": "42"})
+    assert json.loads(fallback["body"])["search"]["parks"] == ["42"]
+    assert storage["searches"][0]["created_at"] == existing["created_at"]
+    assert save.call_count == 2
+
+
+def test_update_permit_search(app, valid_search):
+    request, _, _, _, storage = app
+    dates = {key: valid_search[key] for key in ("start_date", "end_date")}
+    end = date.fromisoformat(dates["end_date"]) + timedelta(days=7)
+    existing = mini_app.new_search({**dates, "search_type": "permit", "permit_id": "445856",
+                                    "division_ids": ["8562"]}, "Hulk")
+    storage["searches"] = [existing]
+    response = request("POST", "update", {
+        "original_name": "Hulk", "permit_id": "233262", "division_ids": ["451"],
+        "group_size": 4, "weekends_only": True, "end_date": end.isoformat(),
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"] == {
+        **existing, "permits": ["233262"], "division_ids": ["451"], "group_size": 4,
+        "weekends_only": True, "end_date": end.isoformat(),
+    }
+
+
+def test_update_can_keep_the_original_start_date_of_an_ongoing_search(app, valid_search):
+    request, _, save, _, storage = app
+    existing = mini_app.new_search(valid_search, valid_search["name"])
+    start = date.fromisoformat(existing["start_date"]) - timedelta(days=7)
+    storage["searches"] = [{**existing, "start_date": start.isoformat()}]
+    response = request("POST", "update", {"name": existing["name"], "nights": 2})
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["search"]["start_date"] == start.isoformat()
+    assert request("POST", "update", {
+        "name": existing["name"], "start_date": (start - timedelta(days=1)).isoformat(),
+    })["statusCode"] == 400
+    assert save.call_count == 1
+
+
+def test_update_rejects_duplicate_missing_and_invalid_searches(app, valid_search):
+    request, _, save, _, storage = app
+    first = mini_app.new_search(valid_search, valid_search["name"])
+    storage["searches"] = [first, {**first, "name": "Other"}]
+    for change, status in [
+        ({"original_name": first["name"], "name": "oThEr"}, 409),
+        ({"original_name": "missing"}, 404),
+        ({"original_name": first["name"], "parks": []}, 400),
+        ({}, 400),
+    ]:
+        assert request("POST", "update", change)["statusCode"] == status
+    save.assert_not_called()
+    assert storage["searches"][0] == first
+    save.return_value = False
+    save.side_effect = None
+    assert request("POST", "update", {"name": first["name"]})["statusCode"] == 500
+
+
+def test_create_deduplicates_campgrounds(app, valid_search):
+    request, *_ = app
+    response = request("POST", "searches", {**valid_search, "parks": ["42", "43", 42]})
+    assert response["statusCode"] == 201
+    assert json.loads(response["body"])["search"]["parks"] == ["42", "43"]
+
+
+def test_permit_availability_calendar_filters_and_fills_days(app, monkeypatch):
+    request, load, _, _, _ = app
+    fetch = Mock(return_value={
+        "8561": {"2026-07-03": 4, "2026-07-04": 1, "2026-07-05": 4},
+        "8562": {"2026-07-03": 2, "2026-07-05": 4},
+    })
+    monkeypatch.setattr(mini_app.RecreationClient, "get_permit_availability", fetch)
+    query = {"permit_id": "https://www.recreation.gov/permits/445856", "division_id": "8562",
+             "start_date": "2026-07-02", "end_date": "2026-07-05", "group_size": "2",
+             "weekends_only": "true"}
+    response = request(path="/api/permit_availability", query=query)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {
+        "permit_id": "445856", "division_id": "8562", "start_date": "2026-07-02",
+        "end_date": "2026-07-05",
+        "days": [
+            {"date": "2026-07-03", "open_count": 1, "divisions": [{"division_id": "8562", "remaining": 2}]},
+            {"date": "2026-07-04", "open_count": 0, "divisions": []},
+        ],
+        "total_open_days": 1, "permit_url": "https://www.recreation.gov/permits/445856",
+    }
+    fetch.assert_called_once_with("445856", datetime(2026, 7, 2), datetime(2026, 7, 5))
+    response = request(action="permit_availability", query={
+        **query, "division_id": "", "start_date": "2026-07-03", "end_date": "2026-07-03",
+    })
+    assert json.loads(response["body"])["days"][0]["open_count"] == 2
+    load.assert_not_called()
+
+
+def test_permit_availability_empty_invalid_and_upstream_error(app):
+    request, *_ = app
+    fetch = Mock(side_effect=mini_app.RecreationRequestError(429, "Rate limited"))
+    options = {"fetch_permit_available": fetch}
+    query = {"permit_id": "445856", "start_date": "2026-07-03", "end_date": "2026-07-04"}
+    for change in ({"permit_id": ""}, {"division_id": "x"}, {"group_size": "0"},
+                   {"end_date": "2026-07-02"}):
+        assert request(action="permit_availability", query={**query, **change},
+                       endpoint_options=options)["statusCode"] == 400
+    fetch.assert_not_called()
+    assert request(action="permit_availability", query=query, endpoint_options=options)["statusCode"] == 502
+    empty = mini_app.fetch_permit_availability_calendar("445856", "2026-07-05", "2026-07-05",
+                                                       weekends_only=True, fetch_permit_avail=lambda *_: {})
+    assert empty["days"] == []
+    assert empty["total_open_days"] == 0
+
+
+def test_favorite_permits_lifecycle(app):
+    request, _, save, _, storage = app
+    hulk = {"permit_id": "445856", "division_id": "8562", "name": "Incredible Hulk",
+            "division_name": "Little Slide Canyon", "permit_name": "Humboldt-Toiyabe Wilderness",
+            "trailhead": "Twin Lakes", "region": "Eastern Sierra"}
+    favorite = {**hulk, "id": "445856:8562"}
+    wild = {"permit_id": "233262", "name": "Inyo"}
+    response = request("POST", "favorite_permits", {"action": "add", "permit": hulk})
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {"favorite_permits": [favorite]}
+    response = request("POST", "favorite_permits", {"action": "add_many", "permits": [hulk, wild, wild]})
+    assert json.loads(response["body"])["favorite_permits"] == [
+        favorite, {**wild, "id": "233262", "division_id": None},
+    ]
+    assert json.loads(request(action="searches")["body"])["favorite_permits"] == storage["favorite_permits"]
+    too_many = [{"permit_id": str(i), "name": "Permit"} for i in range(11)]
+    for payload in ({"action": "add_many", "permits": too_many}, {"action": "add", "permit": {}},
+                    {"action": "remove", "id": "bad"}):
+        assert request("POST", "favorite_permits", payload)["statusCode"] == 400
+    assert save.call_count == 2
+    storage["favorite_permit_weekend_alerts"] = {
+        "enabled": True, "last_availability_states": {"445856": {"has_sites": True}, "233262": {}},
+    }
+    assert request("POST", "favorite_permits", {"action": "remove", "id": favorite["id"]})["statusCode"] == 200
+    assert storage["favorite_permit_weekend_alerts"]["last_availability_states"] == {"233262": {}}
+    response = request("POST", "favorite_permits", {"action": "remove", "permit_id": "233262"})
+    assert json.loads(response["body"]) == {"favorite_permits": []}
+
+
+def test_favorite_permit_alert_settings(app):
+    request, _, save, _, storage = app
+    assert request("POST", "favorite_permit_alerts", {"enabled": True})["statusCode"] == 200
+    settings = {"enabled": True, "weeks": 12, "group_size": 2}
+    assert storage["favorite_permit_weekend_alerts"] == settings
+    storage["favorite_permit_weekend_alerts"]["last_availability_states"] = {"445856": {"has_sites": True}}
+    assert request("POST", "favorite_permit_alerts", settings)["statusCode"] == 200
+    assert "last_availability_states" in storage["favorite_permit_weekend_alerts"]
+    response = request("POST", "favorite_permit_alerts", {**settings, "group_size": 3})
+    assert json.loads(response["body"]) == {"favorite_permit_weekend_alerts": {**settings, "group_size": 3}}
+    for invalid in ({"enabled": 1}, {"weeks": 0}, {"weeks": 25}, {"group_size": 0}, {"group_size": True}):
+        assert request("POST", "favorite_permit_alerts", {**settings, **invalid})["statusCode"] == 400
+    assert save.call_count == 3
 
 
 def test_campground_availability_across_months(app, monkeypatch):
@@ -740,6 +957,8 @@ def test_invalid_create_requests(app, valid_search, key, value):
     ("GET", "campgrounds"), ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"),
     ("POST", "toggle_mixed_sites"), ("POST", "check"),
     ("GET", "permits"), ("GET", "permit_divisions"),
+    ("POST", "update"), ("GET", "permit_availability"),
+    ("POST", "favorite_permits"), ("POST", "favorite_permit_alerts"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app

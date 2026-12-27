@@ -15,11 +15,14 @@ from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
 
 import recgov
+from clients.recreation_client import RecreationClient, RecreationRequestError
 from sierra_permits import fetch_permit_divisions, parse_permit_input, search_permits
 
 
 RECREATION_URL = "https://www.recreation.gov"
 AVAILABILITY_ERROR = "Couldn't load live availability from Recreation.gov. Try again shortly."
+CAMP_ALERT_DEFAULTS = {"enabled": False, "weeks": 12}
+PERMIT_ALERT_DEFAULTS = {**CAMP_ALERT_DEFAULTS, "group_size": 2}
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -133,13 +136,15 @@ def search_campgrounds(query: str, limit: int = 15) -> list[dict]:
     return results[:limit]
 
 
-def availability_window(start_date, end_date):
+def availability_window(start_date, end_date, *, inclusive=False):
     today = datetime.now(timezone.utc).date()
     start = date.fromisoformat(start_date) if start_date else today
     end = date.fromisoformat(end_date) if end_date else start + timedelta(days=28)
-    if end <= start:
+    if inclusive and end < start:
+        raise ValueError("End date must be on or after start date.")
+    if not inclusive and end <= start:
         raise ValueError("Check-out must be after check-in.")
-    months = (end - timedelta(days=1)).replace(day=1)
+    months = (end if inclusive else end - timedelta(days=1)).replace(day=1)
     if (months.year - start.year) * 12 + months.month - start.month >= 7:
         raise ValueError("Choose dates within at most seven calendar months.")
     return start, end
@@ -222,6 +227,47 @@ def fetch_campground_availability(park_id, start_date, end_date, *, weekends_onl
     }
 
 
+def permit_calendar_options(permit_id, division_id, group_size):
+    permit_id = parse_permit_input(permit_id)
+    if not permit_id:
+        raise ValueError("Use a numeric permit ID or Recreation.gov permit URL.")
+    if division_id not in (None, "") and not re.fullmatch(r"[0-9]+", str(division_id)):
+        raise ValueError("Use a numeric division ID.")
+    if isinstance(group_size, str) and re.fullmatch(r"[0-9]+", group_size):
+        group_size = int(group_size)
+    if type(group_size) is not int or group_size < 1:
+        raise ValueError("Group size must be a positive whole number.")
+    return permit_id, str(division_id) if division_id not in (None, "") else None, group_size
+
+
+def fetch_permit_availability_calendar(permit_id, start_date, end_date, *, division_id=None,
+                                       group_size=1, weekends_only=False, fetch_permit_avail=None):
+    permit_id, division_id, group_size = permit_calendar_options(permit_id, division_id, group_size)
+    start, end = availability_window(start_date, end_date, inclusive=True)
+    if fetch_permit_avail is None:
+        RecreationClient.clear_cache()
+        fetch_permit_avail = RecreationClient.get_permit_availability
+    availability = fetch_permit_avail(permit_id, datetime.combine(start, datetime.min.time()),
+                                     datetime.combine(end, datetime.min.time()))
+    divisions = [(key, quotas) for key, quotas in sorted(availability.items())
+                 if division_id is None or key == division_id]
+    days = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        if weekends_only and day.weekday() not in (4, 5):
+            continue
+        day_key = day.isoformat()
+        open_divisions = [{"division_id": key, "remaining": remaining} for key, quotas in divisions
+                          if (remaining := quotas.get(day_key, 0)) >= group_size]
+        days.append({"date": day_key, "open_count": len(open_divisions), "divisions": open_divisions})
+    return {
+        "permit_id": permit_id, "division_id": division_id,
+        "start_date": start.isoformat(), "end_date": end.isoformat(), "days": days,
+        "total_open_days": sum(day["open_count"] > 0 for day in days),
+        "permit_url": f"{RECREATION_URL}/permits/{permit_id}",
+    }
+
+
 def change_favorites(favorites, data):
     change = data.get("action")
     if change == "remove":
@@ -267,6 +313,59 @@ def change_favorite_alerts(alerts, data):
     updated = {**alerts, "enabled": enabled, "weeks": weeks}
     if enabled != alerts["enabled"] or weeks != alerts["weeks"]:
         updated.pop("last_availability_state", None)
+    return updated
+
+
+def change_favorite_permits(favorites, data):
+    change = data.get("action")
+    if change == "remove":
+        key = data.get("id")
+        if key is None:
+            permit_id, division_id, _ = permit_calendar_options(data.get("permit_id"), data.get("division_id"), 1)
+            key = f"{permit_id}:{division_id}" if division_id else permit_id
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9]+(?::[0-9]+)?", key):
+            raise ValueError("Enter a valid favorite permit ID.")
+        return [permit for permit in favorites if permit["id"] != key]
+    if change == "add":
+        permits = [data.get("permit")]
+    elif change == "add_many":
+        permits = data.get("permits")
+        if not isinstance(permits, list):
+            raise ValueError("Select permits to favorite.")
+    else:
+        raise ValueError("Choose add, add_many, or remove.")
+    updated = favorites.copy()
+    saved_ids = {permit["id"] for permit in favorites}
+    for permit in permits:
+        if not isinstance(permit, dict):
+            raise ValueError("Select a permit to favorite.")
+        permit_id, division_id, _ = permit_calendar_options(permit.get("permit_id"), permit.get("division_id"), 1)
+        name = permit.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Select a permit with a name.")
+        key = f"{permit_id}:{division_id}" if division_id else permit_id
+        if key in saved_ids:
+            continue
+        if len(updated) >= 12:
+            raise ValueError("You can save up to 12 favorite permits.")
+        details = {field: permit[field].strip()[:160]
+                   for field in ("division_name", "permit_name", "trailhead", "region")
+                   if isinstance(permit.get(field), str) and permit[field].strip()}
+        updated.append({"id": key, "permit_id": permit_id, "division_id": division_id,
+                        "name": name.strip()[:160], **details})
+        saved_ids.add(key)
+    return updated
+
+
+def change_favorite_permit_alerts(alerts, data):
+    updated = change_favorite_alerts(alerts, data)
+    group_size = data.get("group_size", alerts.get("group_size", PERMIT_ALERT_DEFAULTS["group_size"]))
+    if type(group_size) is not int or group_size < 1:
+        raise ValueError("Group size must be a positive whole number.")
+    updated["group_size"] = group_size
+    if any(updated.get(key) != alerts.get(key) for key in PERMIT_ALERT_DEFAULTS):
+        updated.pop("last_availability_state", None)
+        updated.pop("last_availability_states", None)
     return updated
 
 
@@ -352,7 +451,7 @@ def search_name(data):
     return name
 
 
-def new_search(data, name):
+def new_search(data, name, *, existing_start_date=None):
     is_permit = data.get("search_type") == "permit"
     dates = [data.get(key) for key in ("start_date", "end_date")]
     if any(not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)
@@ -363,7 +462,7 @@ def new_search(data, name):
     except ValueError as error:
         raise ValueError("Enter valid check-in and check-out dates.") from error
     today = datetime.now(timezone.utc).date()
-    if start < today - timedelta(days=1):
+    if start < today - timedelta(days=1) and (dates[0] != existing_start_date or end < today):
         raise ValueError("Check-in cannot be in the past.")
     days = (end - start).days
     if is_permit and days < 0:
@@ -431,7 +530,7 @@ def new_search(data, name):
         raise ValueError(f"Consecutive nights must be between 1 and {days}.")
     return {
         **common,
-        "parks": park_ids,
+        "parks": list(dict.fromkeys(park_ids)),
         "campsite_type": None,
         "campsite_ids": [],
         "nights": nights,
@@ -441,10 +540,25 @@ def new_search(data, name):
     }
 
 
+def updated_search(existing, data, name):
+    editable = {**existing, **data, "search_type": existing.get("search_type")}
+    if editable["search_type"] == "permit":
+        permits = existing.get("permits") or existing.get("parks") or []
+        editable.setdefault("permit_id", permits[0] if permits else None)
+    elif "park_id" in data and "parks" not in data:
+        editable.pop("parks", None)
+    validated = new_search(editable, name, existing_start_date=existing.get("start_date"))
+    for field in ("enabled", "created_at", "priority", "campsite_type", "campsite_ids"):
+        if field in existing:
+            validated[field] = existing[field]
+    return {**existing, **validated}
+
+
 def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                             save_config_fn=None, manual_check_fn=None, *,
                             fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds,
-                            find_permits=search_permits, find_permit_divisions=fetch_permit_divisions):
+                            find_permits=search_permits, find_permit_divisions=fetch_permit_divisions,
+                            fetch_permit_available=fetch_permit_availability_calendar):
     method, action, query = mini_app_route(event)
     if method == "OPTIONS":
         return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
@@ -460,9 +574,13 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "permits": ("GET",),
         "permit_divisions": ("GET",),
         "availability": ("GET",),
+        "permit_availability": ("GET",),
         "favorites": ("POST",),
         "favorite_alerts": ("POST",),
+        "favorite_permits": ("POST",),
+        "favorite_permit_alerts": ("POST",),
         "searches": ("GET", "POST"),
+        "update": ("POST",),
         "toggle": ("POST",),
         "toggle_mixed_sites": ("POST",),
         "delete": ("POST",),
@@ -523,10 +641,30 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             return json_response(502, {"error": AVAILABILITY_ERROR})
 
+    if action == "permit_availability":
+        try:
+            permit_id, division_id, group_size = permit_calendar_options(
+                query.get("permit_id"), query.get("division_id"), query.get("group_size", 1)
+            )
+            start, end = availability_window(query.get("start_date"), query.get("end_date"), inclusive=True)
+        except (ValueError, TypeError, OverflowError) as error:
+            return json_response(400, {"error": str(error)})
+        try:
+            recgov.set_max_age(recgov.BROWSE_TTL)
+            result = fetch_permit_available(permit_id, start.isoformat(), end.isoformat(), division_id=division_id,
+                                            group_size=group_size, weekends_only=query.get("weekends_only") == "true")
+            return json_response(200, result)
+        except (OSError, RecreationRequestError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            return json_response(502, {"error": AVAILABILITY_ERROR})
+
     if method == "POST":
         try:
             data = {} if action == "check" and event.get("body") in (None, "", "null") else parse_body(event)
-            if action not in ("check", "favorites", "favorite_alerts") or (action == "check" and "name" in data):
+            if action == "update":
+                name = search_name({"name": data.get("original_name", data.get("name"))})
+            elif action in ("searches", "toggle", "toggle_mixed_sites", "delete") or (
+                action == "check" and "name" in data
+            ):
                 name = search_name(data)
             else:
                 name = None
@@ -553,12 +691,40 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
     searches = config.get("searches", [])
-    alerts = {"enabled": False, "weeks": 12, **config.get("favorite_weekend_alerts", {})}
+    alerts = {**CAMP_ALERT_DEFAULTS, **config.get("favorite_weekend_alerts", {})}
+    permit_alerts = {**PERMIT_ALERT_DEFAULTS, **config.get("favorite_permit_weekend_alerts", {})}
+    favorite_permits = config.get("favorite_permits", [])
     if method == "GET":
         return json_response(200, {
             "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
             "favorites": config.get("favorites", []), "favorite_weekend_alerts": alerts,
+            "favorite_permits": favorite_permits, "favorite_permit_weekend_alerts": permit_alerts,
         })
+
+    if action == "favorite_permit_alerts":
+        try:
+            permit_alerts = change_favorite_permit_alerts(permit_alerts, data)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+        if not save_config_fn(bucket_name, user_id, {**config, "favorite_permit_weekend_alerts": permit_alerts}):
+            return json_response(500, {"error": "Couldn't save your favorite permit weekend alerts."})
+        return json_response(200, {"favorite_permit_weekend_alerts": permit_alerts})
+
+    if action == "favorite_permits":
+        try:
+            updated = change_favorite_permits(favorite_permits, data)
+        except ValueError as error:
+            return json_response(400, {"error": str(error)})
+        states = permit_alerts.get("last_availability_states")
+        if states and updated != favorite_permits:
+            changed_ids = {permit["permit_id"] for permit in (*favorite_permits, *updated)
+                           if permit not in favorite_permits or permit not in updated}
+            permit_alerts["last_availability_states"] = {key: value for key, value in states.items()
+                                                          if key not in changed_ids}
+            config = {**config, "favorite_permit_weekend_alerts": permit_alerts}
+        if not save_config_fn(bucket_name, user_id, {**config, "favorite_permits": updated}):
+            return json_response(500, {"error": "Couldn't save your favorite permits."})
+        return json_response(200, {"favorite_permits": updated})
 
     if action == "favorite_alerts":
         try:
@@ -588,7 +754,21 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         return json_response(404, {"error": "Search not found."})
     else:
         searches = searches.copy()
-        if action == "toggle":
+        if action == "update":
+            existing = searches[index]
+            try:
+                new_name = search_name(data).strip() if "name" in data else existing["name"]
+            except ValueError as error:
+                return json_response(400, {"error": str(error)})
+            if any(i != index and search["name"].lower() == new_name.lower()
+                   for i, search in enumerate(searches)):
+                return json_response(409, {"error": "You already have a search with that name."})
+            try:
+                updated = updated_search(existing, data, new_name)
+            except ValueError as error:
+                return json_response(400, {"error": str(error)})
+            searches[index] = updated
+        elif action == "toggle":
             search = searches[index]
             searches[index] = {**search, "enabled": not search.get("enabled", True)}
         elif action == "toggle_mixed_sites":
@@ -601,4 +781,6 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         return json_response(500, {"error": "Couldn't save your changes."})
     if action == "searches":
         return json_response(201, {"search": added, "searches": searches})
+    if action == "update":
+        return json_response(200, {"search": updated, "searches": searches})
     return json_response(200, {"searches": searches})
