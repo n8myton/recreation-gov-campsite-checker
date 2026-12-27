@@ -1526,6 +1526,14 @@
     openTracking();
   }
 
+  function expandFavorites(prefix, expanded) {
+    const control = get(prefix + '-favorites-expand');
+    get(prefix + '-browse-chips').classList.toggle('is-expanded', expanded);
+    control.setAttribute('aria-expanded', expanded);
+    control.setAttribute('aria-label', expanded ? 'Show fewer favorites' : 'Show all favorites');
+    control.textContent = expanded ? '▴' : '▾';
+  }
+
   function renderFavoriteChips(prefix, items, browsing, {key, select, remove}) {
     const container = get(prefix + '-browse-chips');
     const saved = new Set(items.map(key));
@@ -1549,7 +1557,8 @@
     const bounds = container.getBoundingClientRect();
     if (active && (active.left < bounds.left || active.right > bounds.right)) container.scrollLeft += active.left - bounds.left - 4;
     get(prefix + '-favorites').hidden = !shown.length;
-    get(prefix + '-favorites-expand').hidden = shown.length < 3;
+    get(prefix + '-favorites-expand').hidden = shown.length < 2;
+    if (shown.length < 2) expandFavorites(prefix, false);
   }
 
   function renderPickerRows(container, items, saved, {key, detail, select, toggle, empty}) {
@@ -2635,12 +2644,8 @@
   }
   get('permit-browse-query').addEventListener('input', lookupExplorePermits);
   for (const prefix of ['camp', 'permit']) {
-    get(prefix + '-favorites-expand').addEventListener('click', ({target}) => {
-      const expanded = get(prefix + '-browse-chips').classList.toggle('is-expanded');
-      target.setAttribute('aria-expanded', expanded);
-      target.setAttribute('aria-label', expanded ? 'Show fewer favorites' : 'Show all favorites');
-      target.textContent = expanded ? '▴' : '▾';
-    });
+    get(prefix + '-favorites-expand').addEventListener('click', () =>
+      expandFavorites(prefix, !get(prefix + '-browse-chips').classList.contains('is-expanded')));
   }
   get('permit-horizon').addEventListener('change', ({target}) => {
     permitWeeks = Number(target.value);
