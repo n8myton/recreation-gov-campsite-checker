@@ -130,6 +130,16 @@ def test_six_month_horizon_can_stall_or_advance_multiple_dates():
     }
 
 
+def test_legacy_unpadded_telegram_dates_match_permit_releases():
+    config = {"searches": [{
+        "search_type": "permit", "permits": ["445859"],
+        "start_date": "2027-6-5", "end_date": "2027-6-6",
+    }]}
+    assert permit_reminders.matching_releases(config, date(2027, 5, 29)) == {
+        "445859": {"1-week release": {date(2027, 6, 5)}},
+    }
+
+
 def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     config = {
         "favorite_permits": ["233262"],

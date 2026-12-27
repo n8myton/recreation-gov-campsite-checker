@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import logging
 
 from botocore.exceptions import ClientError
@@ -62,7 +62,7 @@ def matching_releases(config, day):
         if search.get("search_type") != "permit" or not search.get("enabled", True):
             continue
         try:
-            start, end = (date.fromisoformat(search[key]) for key in ("start_date", "end_date"))
+            start, end = (datetime.strptime(search[key], "%Y-%m-%d").date() for key in ("start_date", "end_date"))
         except (KeyError, TypeError, ValueError):
             continue
         weekends_only = search.get("weekends_only")
