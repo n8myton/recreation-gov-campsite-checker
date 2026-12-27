@@ -14,6 +14,8 @@ import boto3
 from datetime import datetime, timedelta
 import re
 import recgov
+import access_control
+from botocore.exceptions import ClientError
 from mini_app import handle_mini_app_request, mini_app_route, parse_permit_input
 
 LOG = logging.getLogger(__name__)
@@ -48,31 +50,48 @@ def send_telegram_notification(chat_id, text, bot_token, reply_markup=None, *, p
     
     return json.loads(result)
 
+def default_user_config(user_id):
+    return {
+        "version": "1.0",
+        "user_id": str(user_id),
+        "notification_settings": {
+            "telegram_enabled": True,
+            "pushover_enabled": False,
+            "only_notify_on_availability": True,
+            "include_search_name_in_notification": True
+        },
+        "searches": [],
+        "archived_searches": []
+    }
+
+
 def load_user_config(bucket_name, user_id):
-    """Load user-specific search configuration from S3"""
+    """Load or initialize a user-specific search configuration in S3."""
     s3 = boto3.client('s3')
     config_key = f"users/telegram_{user_id}.json"
-    
+    key = {"Bucket": bucket_name, "Key": config_key}
+
     try:
-        response = s3.get_object(Bucket=bucket_name, Key=config_key)
+        try:
+            response = s3.get_object(**key)
+        except ClientError as error:
+            if error.response["Error"]["Code"] not in ("NoSuchKey", "AccessDenied"):
+                raise
+            # A missing object can look like AccessDenied with prefix-scoped ListBucket.
+            config = default_user_config(user_id)
+            try:
+                s3.put_object(
+                    **key, Body=json.dumps(config).encode(), ContentType="application/json", IfNoneMatch="*",
+                )
+            except ClientError as write_error:
+                if (write_error.response["Error"]["Code"] not in ("PreconditionFailed", "412")
+                        and write_error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") != 412):
+                    raise
+                response = s3.get_object(**key)
+            else:
+                return config
         config_content = response['Body'].read().decode('utf-8')
         return json.loads(config_content)
-    except s3.exceptions.NoSuchKey:
-        # Create default config for new user
-        default_config = {
-            "version": "1.0",
-            "user_id": str(user_id),
-            "notification_settings": {
-                "telegram_enabled": True,
-                "pushover_enabled": False,
-                "only_notify_on_availability": True,
-                "include_search_name_in_notification": True
-            },
-            "searches": [],
-            "archived_searches": []
-        }
-        save_user_config(bucket_name, user_id, default_config)
-        return default_config
     except Exception as e:
         LOG.error("Error loading user config for %s: %s", user_id, e)
         return None
@@ -99,24 +118,16 @@ def get_all_user_configs(bucket_name):
     """Get all user configurations for scheduled monitoring"""
     s3 = boto3.client('s3')
     user_configs = []
-    
-    try:
-        response = s3.list_objects_v2(Bucket=bucket_name, Prefix="users/telegram_")
-        
-        if 'Contents' not in response:
-            return []
-        
-        for obj in response['Contents']:
+
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket_name, Prefix="users/telegram_"):
+        for obj in page.get("Contents", []):
             if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
-                if config:
-                    user_configs.append(config)
-        
-        return user_configs
-    except Exception as e:
-        LOG.error("Error loading all user configs: %s", e)
-        return []
+                if config is None:
+                    raise RuntimeError("Couldn't load a user configuration.")
+                user_configs.append({**config, "user_id": user_id})
+    return user_configs
 
 def parse_park_input(park_input):
     """Parse park input - accepts only park ID numbers or recreation.gov URLs"""
@@ -363,6 +374,11 @@ Please provide the park ID number.
         config = load_user_config(bucket_name, user_id)
         if not config:
             return send_telegram_notification(chat_id, "❌ Error loading your configuration", bot_token)
+        if len(config.get("searches", [])) >= access_control.MAX_SEARCHES_PER_USER:
+            return send_telegram_notification(
+                chat_id, f"You can save up to {access_control.MAX_SEARCHES_PER_USER} searches. Delete one to add another.",
+                bot_token,
+            )
         
         # Create new search
         new_search = {
@@ -687,6 +703,39 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
         error_message = f"❌ Error during manual check: {str(e)}\n\nPlease try again or contact support if the issue persists."
         return send_telegram_notification(chat_id, error_message, bot_token)
 
+def handle_referral_start(event, bot_token, bucket_name, code, user, chat_id):
+    try:
+        joined, invite = access_control.redeem_invite(
+            bucket_name, code, user, load_state_fn=access_control.load_access_state,
+            save_state_fn=access_control.save_access_state,
+        )
+    except access_control.InviteError as error:
+        send_telegram_notification(chat_id, str(error), bot_token)
+        return
+
+    load_user_config(bucket_name, joined["id"])
+
+    mini_app_url = get_mini_app_url(event)
+    keyboard = {"inline_keyboard": [[{
+        "text": "🏕️ Open Campbot", "web_app": {"url": mini_app_url},
+    }]]} if mini_app_url else None
+    try:
+        send_telegram_notification(
+            chat_id, "🏕️ Welcome to Campbot! Open the app to find and follow campsites and permits.",
+            bot_token, keyboard,
+        )
+        if mini_app_url:
+            set_chat_menu_button(chat_id, bot_token, mini_app_url)
+    finally:
+        signup = (f"🎉 New Campbot user joined: {access_control.display_name(joined)} "
+                  f"(invited by {invite['created_by_name']})")
+        for admin_id in access_control.parse_admin_ids():
+            try:
+                send_telegram_notification(int(admin_id), signup, bot_token, parse_mode=None)
+            except Exception as error:
+                LOG.warning("Could not notify admin about a signup: %s", type(error).__name__)
+
+
 def telegram_bot_handler(event, context):
     """
     Main Telegram Bot Lambda handler - processes incoming webhook messages
@@ -746,21 +795,21 @@ def telegram_bot_handler(event, context):
             return {"statusCode": 200, "body": "OK"}
 
         message = update['message']
-        user_id = (message.get('from') or {}).get('id')
-        configured_ids = os.environ.get('ALLOWED_TELEGRAM_USER_IDS', '').split(',')
-        allowed_user_ids = {
-            value for value in map(str.strip, configured_ids)
-            if re.fullmatch(r'[0-9]+', value)
-        }
-        if not allowed_user_ids:
+        user = message.get('from') or {}
+        user_id = user.get('id')
+        admin_ids = access_control.parse_admin_ids()
+        if not admin_ids:
             print("WARNING: ALLOWED_TELEGRAM_USER_IDS has no valid IDs; ignoring Telegram messages")
-        if str(user_id) not in allowed_user_ids:
+        chat_id = (message.get('chat') or {}).get('id')
+        text = message.get('text') or ''
+        referral = re.fullmatch(r'/start(?:@\w+)?\s+ref_([A-Za-z0-9_-]+)\s*', text)
+        if admin_ids and type(user_id) is int and user_id == chat_id and referral:
+            handle_referral_start(event, bot_token, bucket_name, referral[1], user, chat_id)
+            return {"statusCode": 200, "body": "OK"}
+        if not access_control.is_user_allowed(bucket_name, user_id, load_state_fn=access_control.load_access_state):
             print(f"Ignoring message from unauthorized Telegram user {user_id}")
             return {"statusCode": 200, "body": "OK"}
 
-        chat_id = message['chat']['id']
-        text = message.get('text', '')
-        
         LOG.debug("Received message from user %s", user_id)
         
         # Handle commands

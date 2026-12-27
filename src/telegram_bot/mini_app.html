@@ -233,6 +233,9 @@
     .favorite-chips:not(.is-expanded) .inspect { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .browse-results { max-height: 13rem; overflow: auto; }
     #settings-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
+    #invite-message { width: 100%; padding: 10px; font: inherit; resize: vertical; }
+    #admin-users { list-style: none; margin: 0; padding: 0; }
+    #admin-users .option > div { min-width: 0; overflow-wrap: anywhere; }
     .notice {
       margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 10px;
       background: var(--card); color: var(--danger); padding: 9px 11px; font-size: .83rem; overflow-wrap: anywhere;
@@ -581,6 +584,39 @@
   <section id="settings-panel" class="stack" aria-labelledby="settings-heading" hidden>
     <h2 id="settings-heading">Settings</h2>
     <p id="settings-error" class="notice" role="alert" hidden></p>
+    <section id="invite-card" class="panel form-section" aria-labelledby="invite-heading" hidden>
+      <h3 id="invite-heading">Invite a Friend</h3>
+      <p class="muted">Generate a single-use link that lets a friend join Campbot.</p>
+      <p id="invite-paused" class="notice" role="status" hidden>Invites are currently paused.</p>
+      <p id="invite-error" class="notice" role="alert" hidden></p>
+      <button id="invite-generate" class="secondary" type="button">Generate Invite Link</button>
+      <div id="invite-result" class="form-section" hidden>
+        <label>Invite link<input id="invite-link" type="url" readonly></label>
+        <label>Onboarding message<textarea id="invite-message" rows="7" readonly></textarea></label>
+        <div class="actions">
+          <button id="invite-copy-message" type="button">Copy Invite Message</button>
+          <button id="invite-copy-link" type="button">Copy Link</button>
+        </div>
+      </div>
+    </section>
+    <section id="admin-card" class="panel form-section" aria-labelledby="admin-heading" hidden>
+      <h3 id="admin-heading">Admin Center</h3>
+      <p id="admin-status" class="muted" role="status"></p>
+      <p id="admin-error" class="notice" role="alert" hidden></p>
+      <button id="admin-retry" class="secondary" type="button" hidden>Refresh Admin Center</button>
+      <div id="admin-content" class="form-section" hidden>
+        <div class="actions" aria-label="Campbot totals">
+          <div><strong id="admin-user-count"></strong><div class="muted">Users</div></div>
+          <div><strong id="admin-active-searches"></strong><div class="muted">Active Searches</div></div>
+          <div><strong id="admin-pending-invites"></strong><div class="muted">Pending Invites</div></div>
+        </div>
+        <div class="option">
+          <div>Invite Shutdown<span class="muted">Pause new invite links and stop unused links from being redeemed.</span></div>
+          <button id="admin-invites" class="secondary" type="button">Pause Invites</button>
+        </div>
+        <ul id="admin-users" class="stack" aria-label="Campbot users"></ul>
+      </div>
+    </section>
     <fieldset id="settings-fields" class="stack" disabled>
       <section class="panel form-section">
         <h3>Appearance</h3>
@@ -717,6 +753,8 @@
   let favorites = [], weeks = 4, radarVersion = 0, radarView = 'combined', radarData, radarDate = '';
   let browsePark, browseLookupTimer, browseLookupVersion = 0, radarRequest;
   let settings, activityVersion = 0, permitBrowseSize = 2, permitRequest;
+  let isAdmin = false, invitesEnabled = true, inviteBusy = false, adminBusy = false, adminSummary;
+  let adminRefreshPending = false;
   const alertSettings = {campground: {enabled: false, weeks: 12}, permit: {enabled: false, weeks: 12, group_size: 2}};
   let favoritePermits = [], exploreKind = 'campground', exploreRegion = '', explorePermits = [];
   let permitReminders, permitRemindersLoading = false;
@@ -844,6 +882,7 @@
     if (changed) window.scrollTo(0, 0);
     if (focus) get(tab === 'new' ? 'new-heading' : tab + '-tab').focus({preventScroll: true});
     if (tab === 'activity') refreshActivity();
+    if (tab === 'settings' && isAdmin) updateAdmin('admin');
     syncTelegram();
   }
 
@@ -911,6 +950,113 @@
     get('default-group').value = settings.default_group_size;
     get('api-alerts').checked = settings.notifications.api_alerts;
     get('error-alerts').checked = settings.notifications.error_alerts;
+    get('invite-card').hidden = false;
+    get('admin-card').hidden = !isAdmin;
+    renderInvite();
+  }
+
+  function renderInvite() {
+    get('invite-paused').hidden = invitesEnabled;
+    get('invite-generate').disabled = !invitesEnabled || inviteBusy;
+  }
+
+  async function generateInvite() {
+    inviteBusy = true;
+    renderInvite();
+    notice('invite-error');
+    try {
+      const invite = await api('invite', {});
+      get('invite-link').value = invite.deep_link;
+      get('invite-message').value = invite.onboarding_text;
+      get('invite-result').hidden = false;
+      if (isAdmin) updateAdmin('admin');
+    } catch (error) {
+      notice('invite-error', error.message);
+    } finally {
+      inviteBusy = false;
+      renderInvite();
+    }
+  }
+
+  async function copyInvite(id, label) {
+    const field = get(id);
+    try {
+      await navigator.clipboard.writeText(field.value);
+    } catch {
+      const previous = document.activeElement;
+      field.focus();
+      field.select();
+      try {
+        if (!document.execCommand('copy')) throw new Error();
+      } catch {
+        notice('invite-error', 'Copy is unavailable. Select and copy the text manually.');
+        return;
+      }
+      previous?.focus();
+    }
+    notice('invite-error');
+    toast(label + ' copied.');
+  }
+
+  function renderAdmin() {
+    if (!adminSummary) return;
+    const {users, user_count, active_searches, pending_invites, invites_enabled} = adminSummary;
+    get('admin-content').hidden = false;
+    get('admin-user-count').textContent = user_count;
+    get('admin-active-searches').textContent = active_searches;
+    get('admin-pending-invites').textContent = pending_invites;
+    const toggle = get('admin-invites');
+    toggle.textContent = invites_enabled ? 'Pause Invites' : 'Resume Invites';
+    toggle.disabled = adminBusy;
+    get('admin-users').replaceChildren(...users.map((user) => {
+      const row = element('li', undefined, 'option');
+      const details = element('div');
+      const count = user.active_searches;
+      details.append(element('strong', user.name + (user.username ? ' · @' + user.username : '')),
+        element('span', (user.is_admin ? 'Admin' : 'Invited by ' + (user.invited_by_name || 'Telegram user ' + user.invited_by))
+          + ' · ' + count + ' active ' + (count === 1 ? 'search' : 'searches'), 'muted'));
+      row.append(details);
+      if (!user.is_admin) {
+        const revoke = button('Revoke', () => {
+          if (window.confirm('Revoke access and stop alerts for ' + user.name + '?')) {
+            updateAdmin('admin_revoke', {user_id: user.id});
+          }
+        }, 'danger-text');
+        revoke.setAttribute('aria-label', 'Revoke access for ' + user.name);
+        revoke.disabled = adminBusy;
+        row.append(revoke);
+      }
+      return row;
+    }));
+  }
+
+  async function updateAdmin(action, data) {
+    if (!isAdmin) return;
+    if (adminBusy) {
+      if (action === 'admin') adminRefreshPending = true;
+      return;
+    }
+    adminBusy = true;
+    get('admin-retry').hidden = true;
+    get('admin-status').textContent = action === 'admin' ? 'Loading Admin Center…' : 'Saving changes…';
+    notice('admin-error');
+    renderAdmin();
+    try {
+      adminSummary = await api(action, data);
+      invitesEnabled = adminSummary.invites_enabled;
+      renderInvite();
+    } catch (error) {
+      notice('admin-error', error.message);
+      get('admin-retry').hidden = false;
+    } finally {
+      adminBusy = false;
+      get('admin-status').textContent = '';
+      renderAdmin();
+      if (adminRefreshPending) {
+        adminRefreshPending = false;
+        updateAdmin('admin');
+      }
+    }
   }
 
   async function saveSettings(patch) {
@@ -2598,6 +2744,12 @@
   get('explore-tab').addEventListener('click', () => show('explore'));
   get('activity-tab').addEventListener('click', () => show('activity'));
   get('settings-tab').addEventListener('click', () => show('settings'));
+  get('invite-generate').addEventListener('click', generateInvite);
+  get('invite-copy-message').addEventListener('click', () => copyInvite('invite-message', 'Invite message'));
+  get('invite-copy-link').addEventListener('click', () => copyInvite('invite-link', 'Invite link'));
+  get('admin-retry').addEventListener('click', () => updateAdmin('admin'));
+  get('admin-invites').addEventListener('click', () =>
+    updateAdmin('admin_invites', {enabled: !adminSummary.invites_enabled}));
   get('api-banner-details').addEventListener('click', () => show('activity', true));
   get('refresh-activity').addEventListener('click', refreshActivity);
   get('camp-browse-query').addEventListener('input', lookupBrowseParks);
@@ -2784,7 +2936,11 @@
       setPermitBrowseSize(response.settings.default_group_size);
     }
     settings = response.settings;
+    const wasAdmin = isAdmin;
+    isAdmin = response.is_admin;
+    invitesEnabled = response.invites_enabled ?? invitesEnabled;
     renderSettings();
+    if (!wasAdmin && isAdmin && activeTab === 'settings') updateAdmin('admin');
     get('settings-fields').disabled = false;
     for (const park of favorites) parkNames.set(park.id, park);
     rememberPermits(favoritePermits);

@@ -46,9 +46,9 @@ web host is required. If the Mini App is not served at the stage root
 Lambda's `MINI_APP_URL` environment variable to the full public HTTPS URL.
 
 Set the Lambda's `ALLOWED_TELEGRAM_USER_IDS` environment variable to the
-owner's numeric Telegram user ID. The Mini App API denies access if the
-signed user's ID is not on the comma-separated allowlist, including when
-the allowlist is unset or empty.
+owner's numeric Telegram user ID. The Mini App API accepts configured
+admins and users who redeem an invite. It denies all access when no valid
+admin ID is configured.
 
 After deployment, send `/app` to the bot in a private chat and tap **Open
 Search Manager**. Set up or edit searches there; availability alerts still
@@ -92,10 +92,22 @@ Console → **Configuration** → **Environment variables**, or the CLI below).
 To find your numeric Telegram user ID, send `/start` to your bot and look
 in CloudWatch Logs (`/aws/lambda/campbot-telegram-bot`) for
 `Ignoring message from unauthorized Telegram user` at the time you sent it.
-Use the ID at the end of that line. For a private bot, set just your ID; to
-allow more people, separate their IDs with commas. The bot silently ignores
-everyone else and replies to no one if the list is missing, empty, or
-contains no valid IDs.
+Use the ID at the end of that line. Set this to the owner's ID; every ID
+configured here has admin access. Invite other users from **Settings → Invite
+a Friend** instead. The bot replies to no one if the admin list is missing,
+empty, or contains no valid IDs.
+
+The Telegram Lambda needs read/write access to `access/state.json` and
+permission to list that exact prefix for first-time setup. Apply the updated
+[`telegram-bot-iam-policy.json`](telegram-bot-iam-policy.json) with your bucket
+name. Existing user configurations do not grant access on their own: keep the
+owner ID configured and invite non-admin users. Also grant the scheduled
+`campbot` Lambda `s3:GetObject` on `access/state.json` so it can skip revoked
+users independently of their saved alert settings. Set the same
+`ALLOWED_TELEGRAM_USER_IDS` on `campbot` so stale revocation entries don't
+exclude current admins. Optionally set
+`TELEGRAM_BOT_USERNAME` to the bot's username to avoid the Telegram lookup when
+generating invite links.
 
 ```bash
 # For Telegram Bot Lambda

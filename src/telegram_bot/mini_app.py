@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import pkgutil
 import re
 import time
@@ -14,6 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
 
+import access_control
 import recgov
 from clients.recreation_client import RecreationClient, RecreationRequestError
 from notification_history import load_notifications
@@ -278,7 +278,7 @@ def fetch_permit_availability_calendar(permit_id, start_date, end_date, *, divis
     }
 
 
-def change_favorites(favorites, data):
+def change_favorites(favorites, data, *, other_favorites=0):
     change = data.get("action")
     if change == "remove":
         park_id = campground_id(data.get("park_id"))
@@ -304,8 +304,7 @@ def change_favorites(favorites, data):
             raise ValueError("Select a campground with a name and valid ID.")
         if park_id in saved_ids:
             continue
-        if len(updated) >= 12:
-            raise ValueError("You can save up to 12 favorite campgrounds.")
+        check_favorite_limit(len(updated) + other_favorites)
         details = {key: park[key].strip()[:160] for key in ("parent_name", "city", "state")
                    if isinstance(park.get(key), str) and park[key].strip()}
         updated.append({"id": park_id, "name": name.strip()[:160], **details})
@@ -326,7 +325,12 @@ def change_favorite_alerts(alerts, data):
     return updated
 
 
-def change_favorite_permits(favorites, data):
+def check_favorite_limit(count):
+    if count >= access_control.MAX_FAVORITES_PER_USER:
+        raise ValueError(f"You can save up to {access_control.MAX_FAVORITES_PER_USER} favorites across campgrounds and permits.")
+
+
+def change_favorite_permits(favorites, data, *, other_favorites=0):
     change = data.get("action")
     if change == "remove":
         key = data.get("id")
@@ -356,8 +360,7 @@ def change_favorite_permits(favorites, data):
         key = f"{permit_id}:{division_id}" if division_id else permit_id
         if key in saved_ids:
             continue
-        if len(updated) >= 12:
-            raise ValueError("You can save up to 12 favorite permits.")
+        check_favorite_limit(len(updated) + other_favorites)
         details = {field: permit[field].strip()[:160]
                    for field in ("division_name", "permit_name", "trailhead", "region")
                    if isinstance(permit.get(field), str) and permit[field].strip()}
@@ -490,6 +493,8 @@ def mini_app_route(event):
     action = path_action[1] if path_action else None
     if "api" in query or (action is None and "/api/" in path):
         action = query.get("api") or ""
+    elif "action" in query:
+        action = query["action"] or ""
     return method, action, query
 
 
@@ -661,12 +666,87 @@ def change_settings(settings, data):
     return updated
 
 
+def admin_summary(state, configs, current_user):
+    admin_ids = access_control.parse_admin_ids()
+    configs_by_id = {str(config["user_id"]): config for config in configs}
+    profiles = {key: record for key, record in state["users"].items() if key not in admin_ids}
+    profiles.update({
+        key: current_user if key == str(current_user["id"]) else {"id": int(key)}
+        for key in admin_ids
+    })
+    users = []
+    for key, profile in profiles.items():
+        searches = configs_by_id.get(key, {}).get("searches", [])
+        users.append({
+            "id": profile["id"], "name": access_control.display_name(profile), "username": profile.get("username"),
+            "is_admin": key in admin_ids, "invited_by": profile.get("invited_by"),
+            "invited_by_name": profile.get("invited_by_name"), "joined_at": profile.get("joined_at"),
+            "active_searches": sum(bool(search.get("enabled", True)) for search in searches),
+            "total_searches": len(searches),
+        })
+    return {
+        "users": sorted(users, key=lambda user: (not user["is_admin"], user["name"].casefold(), user["id"])),
+        "user_count": len(users), "active_searches": sum(user["active_searches"] for user in users),
+        "total_searches": sum(user["total_searches"] for user in users),
+        "invites_enabled": state.get("invites_enabled", True),
+        "pending_invites": sum(invite["used_by"] is None for invite in state["invites"].values()),
+    }
+
+
+def handle_access_request(action, event, user, bot_token, bucket_name, load_state_fn, save_state_fn,
+                          get_all_configs_fn, get_bot_username_fn, load_config_fn, save_config_fn):
+    try:
+        if action == "invite":
+            username = get_bot_username_fn(bot_token)
+            invite = access_control.create_invite(
+                bucket_name, user, load_state_fn=load_state_fn, save_state_fn=save_state_fn,
+            )
+            link, text = access_control.build_onboarding_text(username, invite["code"])
+            return json_response(201, {
+                "code": invite["code"], "deep_link": link, "onboarding_text": text, "created_at": invite["created_at"],
+            })
+        if action == "admin_revoke":
+            target = parse_body(event).get("user_id")
+            if type(target) is not int or target <= 0:
+                raise ValueError("Choose a valid Telegram user ID.")
+            if load_config_fn is None or save_config_fn is None:
+                from telegram_handler import load_user_config, save_user_config
+                load_config_fn = load_config_fn or load_user_config
+                save_config_fn = save_config_fn or save_user_config
+            access_control.revoke_user(
+                bucket_name, target, load_state_fn=load_state_fn, save_state_fn=save_state_fn,
+                load_config_fn=load_config_fn, save_config_fn=save_config_fn,
+            )
+        if action == "admin_invites":
+            enabled = parse_body(event).get("enabled")
+            if type(enabled) is not bool:
+                raise ValueError("Choose whether invites should be enabled.")
+            access_control.set_invites_enabled(
+                bucket_name, enabled, load_state_fn=load_state_fn, save_state_fn=save_state_fn,
+            )
+        if get_all_configs_fn is None:
+            from telegram_handler import get_all_user_configs
+            get_all_configs_fn = get_all_user_configs
+        return json_response(200, admin_summary(load_state_fn(bucket_name), get_all_configs_fn(bucket_name), user))
+    except access_control.InviteError as error:
+        return json_response(403, {"error": str(error)})
+    except ValueError as error:
+        return json_response(400, {"error": str(error)})
+    except access_control.AccessConflict as error:
+        return json_response(409, {"error": str(error)})
+    except Exception as error:
+        recgov.LOG.warning("Could not manage Telegram access: %s", type(error).__name__)
+        return json_response(502, {"error": "Couldn't manage Telegram access. Try again shortly."})
+
+
 def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
                             save_config_fn=None, manual_check_fn=None, *,
                             fetch_available=fetch_campground_availability, find_campgrounds=search_campgrounds,
                             find_permits=search_permits, find_permit_divisions=fetch_permit_divisions,
                             fetch_permit_available=fetch_permit_availability_calendar,
-                            load_notifications_fn=load_notifications, get_api_health_fn=recgov.get_api_health):
+                            load_notifications_fn=load_notifications, get_api_health_fn=recgov.get_api_health,
+                            load_access_state_fn=None, save_access_state_fn=None, get_all_configs_fn=None,
+                            get_bot_username_fn=None):
     method, action, query = mini_app_route(event)
     if method == "OPTIONS":
         return {"statusCode": 204, "headers": CORS_HEADERS, "body": ""}
@@ -696,6 +776,10 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "check": ("POST",),
         "activity": ("GET",),
         "settings": ("POST",),
+        "invite": ("POST",),
+        "admin": ("GET",),
+        "admin_revoke": ("POST",),
+        "admin_invites": ("POST",),
     }
     if action not in allowed_methods:
         return json_response(404, {"error": "Unknown search manager endpoint."})
@@ -709,12 +793,24 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     except ValueError as error:
         return json_response(401, {"error": str(error)})
     user_id = user["id"]
-    allowed_user_ids = {
-        value for raw in os.environ.get("ALLOWED_TELEGRAM_USER_IDS", "").split(",")
-        if re.fullmatch(r"[0-9]+", value := raw.strip())
-    }
-    if str(user_id) not in allowed_user_ids:
+    admin = access_control.is_admin(user_id)
+    access_state = None
+
+    def load_for_auth(bucket):
+        nonlocal access_state
+        access_state = (load_access_state_fn or access_control.load_access_state)(bucket)
+        return access_state
+
+    if not access_control.is_user_allowed(bucket_name, user_id, load_state_fn=load_for_auth):
         return json_response(403, {"error": "Unauthorized Telegram user"})
+    if action in ("invite", "admin", "admin_revoke", "admin_invites"):
+        if action != "invite" and not admin:
+            return json_response(403, {"error": "Admin access required."})
+        return handle_access_request(
+            action, event, user, bot_token, bucket_name, load_access_state_fn or access_control.load_access_state,
+            save_access_state_fn or access_control.save_access_state, get_all_configs_fn,
+            get_bot_username_fn or access_control.get_bot_username, load_config_fn, save_config_fn,
+        )
 
     if action == "activity":
         try:
@@ -827,13 +923,18 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     searches = config.get("searches", [])
     alerts = {**CAMP_ALERT_DEFAULTS, **config.get("favorite_weekend_alerts", {})}
     permit_alerts = {**PERMIT_ALERT_DEFAULTS, **config.get("favorite_permit_weekend_alerts", {})}
+    favorites = config.get("favorites", [])
     favorite_permits = config.get("favorite_permits", [])
     if method == "GET":
         return json_response(200, {
             "searches": searches, "archived_searches": config.get("archived_searches", []), "user": user,
-            "favorites": config.get("favorites", []), "favorite_weekend_alerts": alerts,
+            "favorites": favorites, "favorite_weekend_alerts": alerts,
             "favorite_permits": favorite_permits, "favorite_permit_weekend_alerts": permit_alerts,
             "settings": user_settings(config), "api_health": get_api_health_fn(),
+            "is_admin": admin,
+            "limits": {"max_searches": access_control.MAX_SEARCHES_PER_USER,
+                       "max_favorites": access_control.MAX_FAVORITES_PER_USER},
+            **({"invites_enabled": access_state.get("invites_enabled", True)} if access_state is not None else {}),
         })
 
     if action == "settings":
@@ -856,7 +957,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     if action == "favorite_permits":
         try:
-            updated = change_favorite_permits(favorite_permits, data)
+            updated = change_favorite_permits(favorite_permits, data, other_favorites=len(favorites))
         except ValueError as error:
             return json_response(400, {"error": str(error)})
         states = permit_alerts.get("last_availability_states")
@@ -894,7 +995,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     if action == "favorites":
         try:
-            favorites = change_favorites(config.get("favorites", []), data)
+            favorites = change_favorites(favorites, data, other_favorites=len(favorite_permits))
         except ValueError as error:
             return json_response(400, {"error": str(error)})
         if not save_config_fn(bucket_name, user_id, {**config, "favorites": favorites}):
@@ -906,6 +1007,10 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if action == "searches":
         if index is not None:
             return json_response(409, {"error": "You already have a search with that name."})
+        if len(searches) >= access_control.MAX_SEARCHES_PER_USER:
+            return json_response(400, {"error": (
+                f"You can save up to {access_control.MAX_SEARCHES_PER_USER} searches. Delete one to add another."
+            )})
         searches = [*searches, added]
     elif index is None:
         return json_response(404, {"error": "Search not found."})

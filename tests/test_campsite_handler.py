@@ -431,8 +431,9 @@ def test_scheduled_favorite_permits_alert_for_new_dates_and_preserve_latest_conf
     assert save.call_count == 2
 
     latest = {**config, "favorite_permits": []}
-    s3.get_object.side_effect = [
-        {"Body": BytesIO(json.dumps(snapshot).encode())} for snapshot in (config, latest)
-    ]
+    snapshots = iter((config, latest))
+    s3.get_object.side_effect = lambda *, Bucket, Key: {
+        "Body": BytesIO(json.dumps({} if Key == "access/state.json" else next(snapshots)).encode())
+    }
     assert check({}, 0)["445856"]["favorite_permit_dates"] == ["8562:2026-07-11"]
     assert save.call_count == 2
