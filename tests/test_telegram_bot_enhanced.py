@@ -32,7 +32,9 @@ class MockS3:
         else:
             raise self.exceptions.NoSuchKey({'Error': {'Code': 'NoSuchKey'}}, 'GetObject')
     
-    def put_object(self, Bucket, Key, Body, ContentType=None):
+    def put_object(self, Bucket, Key, Body, ContentType=None, IfNoneMatch=None):
+        if IfNoneMatch == "*" and Key in self.objects:
+            raise ClientError({'Error': {'Code': 'PreconditionFailed'}}, 'PutObject')
         self.objects[Key] = Body.decode('utf-8') if isinstance(Body, bytes) else Body
         return True
     

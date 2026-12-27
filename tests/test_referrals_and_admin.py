@@ -369,3 +369,20 @@ def test_referral_initializes_config_without_bucket_wide_list(app, monkeypatch, 
         assert default["user_id"] == str(FRIEND["id"])
         assert default["searches"] == default["archived_searches"] == []
         s3.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(("error_code", "status"), [("PreconditionFailed", 412), ("412", 412)])
+def test_missing_config_initialization_preserves_concurrent_save(monkeypatch, error_code, status):
+    client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="test", aws_secret_access_key="test")
+    monkeypatch.setattr(telegram_handler.boto3, "client", lambda _: client)
+    key = {"Bucket": BUCKET, "Key": f"users/telegram_{FRIEND['id']}.json"}
+    default = telegram_handler.default_user_config(FRIEND["id"])
+    saved = {**default, "searches": [{"name": "Trip created concurrently"}]}
+    with Stubber(client) as s3:
+        s3.add_client_error("get_object", service_error_code="NoSuchKey", expected_params=key)
+        s3.add_client_error("put_object", service_error_code=error_code, http_status_code=status, expected_params={
+            **key, "Body": json.dumps(default).encode(), "ContentType": "application/json", "IfNoneMatch": "*",
+        })
+        s3.add_response("get_object", {"Body": io.BytesIO(json.dumps(saved).encode())}, key)
+        assert s3_load_user_config(BUCKET, FRIEND["id"]) == saved
+        s3.assert_no_pending_responses()

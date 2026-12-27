@@ -74,11 +74,8 @@ def load_user_config(bucket_name, user_id):
     try:
         try:
             response = s3.get_object(**key)
-        except s3.exceptions.NoSuchKey:
-            config = default_user_config(user_id)
-            return config if save_user_config(bucket_name, user_id, config) else None
         except ClientError as error:
-            if error.response["Error"]["Code"] != "AccessDenied":
+            if error.response["Error"]["Code"] not in ("NoSuchKey", "AccessDenied"):
                 raise
             # A missing object can look like AccessDenied with prefix-scoped ListBucket.
             config = default_user_config(user_id)
@@ -87,7 +84,8 @@ def load_user_config(bucket_name, user_id):
                     **key, Body=json.dumps(config).encode(), ContentType="application/json", IfNoneMatch="*",
                 )
             except ClientError as write_error:
-                if write_error.response["Error"]["Code"] != "PreconditionFailed":
+                if (write_error.response["Error"]["Code"] not in ("PreconditionFailed", "412")
+                        and write_error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") != 412):
                     raise
                 response = s3.get_object(**key)
             else:

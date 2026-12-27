@@ -4,6 +4,7 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 import campsite_handler as checker
 import telegram_handler as telegram
@@ -282,17 +283,14 @@ def test_archived_command_empty_and_load_error(monkeypatch, config, expected_tex
 
 
 def test_new_telegram_user_config_has_empty_archive(monkeypatch):
-    class NoSuchKey(Exception):
-        pass
-
     s3 = Mock()
-    s3.exceptions.NoSuchKey = NoSuchKey
-    s3.get_object.side_effect = NoSuchKey
+    s3.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
     monkeypatch.setattr(telegram.boto3, "client", Mock(return_value=s3))
 
     config = telegram.load_user_config("config-bucket", 42)
 
     s3.put_object.assert_called_once()
+    assert s3.put_object.call_args.kwargs["IfNoneMatch"] == "*"
     assert json.loads(s3.put_object.call_args.kwargs["Body"]) == config
     assert config["searches"] == []
     assert config["archived_searches"] == []
