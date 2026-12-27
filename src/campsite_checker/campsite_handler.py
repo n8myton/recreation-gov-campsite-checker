@@ -98,11 +98,15 @@ def get_all_user_configs(bucket_name, *, reminders_only=False):
         except Exception as error:
             LOG.debug("Could not read Telegram revocations: %s", type(error).__name__)
             revoked_users = set()
+        admin_ids = {
+            value for raw in os.environ.get("ALLOWED_TELEGRAM_USER_IDS", "").split(",")
+            if re.fullmatch(r"[0-9]+", value := raw.strip())
+        }
         
         for obj in response['Contents']:
             if re.fullmatch(r"users/telegram_[0-9]+\.json", obj['Key']):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
-                if user_id in revoked_users:
+                if user_id in revoked_users and user_id not in admin_ids:
                     continue
                 config = load_user_config(bucket_name, user_id)
                 if not config:

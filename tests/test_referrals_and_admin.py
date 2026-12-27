@@ -269,6 +269,25 @@ def test_scheduled_checker_skips_revoked_configs_until_reinvite(app, monkeypatch
     assert loaded_ids() == [str(ADMIN["id"]), str(FRIEND["id"])]
 
 
+@pytest.mark.parametrize("reminders_only", [False, True])
+def test_scheduled_checker_does_not_skip_revoked_id_promoted_to_admin(monkeypatch, reminders_only):
+    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", " 123 , , +124, invalid")
+    client = Mock()
+    client.list_objects_v2.return_value = {"Contents": [
+        {"Key": f"users/telegram_{user['id']}.json"} for user in (ADMIN, FRIEND)
+    ]}
+    revoked_users = {str(user["id"]): True for user in (ADMIN, FRIEND)}
+    client.get_object.return_value = {"Body": io.BytesIO(json.dumps({"revoked_users": revoked_users}).encode())}
+    monkeypatch.setattr(campsite_handler.boto3, "client", lambda _: client)
+    config = Mock(return_value={"searches": [{"enabled": True}], "permit_release_reminders": True})
+    monkeypatch.setattr(campsite_handler, "load_user_config", config)
+
+    assert [item["_user_id"] for item in campsite_handler.get_all_user_configs(
+        BUCKET, reminders_only=reminders_only,
+    )] == [str(ADMIN["id"])]
+    config.assert_called_once_with(BUCKET, str(ADMIN["id"]))
+
+
 def test_search_cap_shared_between_telegram_and_mini_app(app):
     request, webhook, send, _, _, configs = app
     start, end = (datetime.now(timezone.utc).date() + timedelta(days=n) for n in (1, 3))
