@@ -1,40 +1,13 @@
 from calendar import monthrange
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 import logging
 
 from botocore.exceptions import ClientError
 
-from recgov import PACIFIC
 from sierra_permits import PERMIT_NAMES, parse_permit_input
 
 
 LOG = logging.getLogger(__name__)
-RULE_NAME = "campbot-permit-release-reminders"
-
-
-def is_reminder_event(event):
-    return (
-        event.get("source") == "aws.events"
-        and event.get("detail-type") == "Scheduled Event"
-        and any(isinstance(arn, str) and arn.endswith(f":rule/{RULE_NAME}")
-                for arn in event.get("resources") or ())
-    )
-
-
-def reminder_day(event, now=None):
-    now = (now or datetime.now(PACIFIC)).astimezone(PACIFIC)
-    try:
-        scheduled = datetime.fromisoformat(event["time"].replace("Z", "+00:00"))
-        if scheduled.tzinfo is None:
-            return None
-        scheduled = scheduled.astimezone(PACIFIC)
-    except (KeyError, AttributeError, ValueError):
-        return None
-    if scheduled == datetime.combine(now.date(), time(6, 55), PACIFIC) and scheduled <= now < (
-        scheduled + timedelta(minutes=5)
-    ):
-        return scheduled.date()
-    return None
 
 
 def _six_month_horizon(day):
@@ -75,9 +48,7 @@ def matching_releases(config, day):
 
 
 def send_reminders(s3, bucket, user_id, config, day, send_message):
-    if not config or not config.get("permit_release_reminders") or not config.get(
-        "notification_settings", {}
-    ).get("telegram_enabled", True):
+    if not config.get("notification_settings", {}).get("telegram_enabled", True):
         return 0
 
     sent = 0
@@ -98,7 +69,7 @@ def send_reminders(s3, bucket, user_id, config, day, send_message):
         )
         # Keep the claim even if Telegram fails: a timed-out request may already have delivered.
         try:
-            if send_message(user_id, text).get("ok"):
+            if (send_message(user_id, text) or {}).get("ok"):
                 sent += 1
             else:
                 LOG.error("Telegram rejected permit release reminder for %s", key)

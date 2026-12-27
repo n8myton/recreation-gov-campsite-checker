@@ -1,34 +1,70 @@
 import json
 from datetime import date, datetime
+from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
 
+import campsite_handler
 import permit_reminders
+import recgov
 import telegram_handler
 
 
-def scheduled_event(timestamp):
-    return {
-        "source": "aws.events",
-        "detail-type": "Scheduled Event",
-        "resources": ["arn:aws:events:us-west-1:123456789012:rule/campbot-permit-release-reminders"],
-        "time": timestamp,
-    }
-
-
-@pytest.mark.parametrize(("scheduled", "now", "expected"), [
-    ("2026-01-01T14:55:00Z", "2026-01-01T14:55:12+00:00", date(2026, 1, 1)),
-    ("2026-07-01T13:55:00Z", "2026-07-01T13:55:43+00:00", date(2026, 7, 1)),
-    ("2026-01-01T13:55:00Z", "2026-01-01T13:55:00+00:00", None),
-    ("2026-07-01T14:55:00Z", "2026-07-01T14:55:00+00:00", None),
-    ("2026-07-01T13:55:00Z", "2026-07-01T14:00:00+00:00", None),
-    ("2026-07-01T13:55:00Z", "2026-07-02T13:55:00+00:00", None),
-    ("invalid", "2026-07-01T13:55:00+00:00", None),
+@pytest.mark.parametrize(("now", "expected"), [
+    ("2026-01-01T14:55:12+00:00", date(2026, 1, 1)),
+    ("2026-07-01T13:55:43+00:00", date(2026, 7, 1)),
+    ("2026-01-01T13:55:00+00:00", None),
+    ("2026-07-01T13:54:59+00:00", None),
+    ("2026-07-01T13:56:00+00:00", None),
+    ("2026-07-01T14:55:00+00:00", None),
 ])
-def test_pacific_schedule_guard(scheduled, now, expected):
-    assert permit_reminders.reminder_day(scheduled_event(scheduled), datetime.fromisoformat(now)) == expected
+def test_scheduled_campbot_checks_permit_reminders_only_at_655_pacific(monkeypatch, now, expected):
+    moment = datetime.fromisoformat(now).astimezone(recgov.PACIFIC)
+    monkeypatch.setattr(recgov, "now", lambda: moment)
+    monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    config = {"_user_id": "7", "permit_release_reminders": True}
+    monkeypatch.setattr(campsite_handler, "get_all_user_configs",
+                        lambda bucket, reminders_only=False: [config] if reminders_only else [])
+    s3 = Mock()
+    monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
+    send = Mock(return_value=1)
+    monkeypatch.setattr(campsite_handler, "send_reminders", send)
+    response = campsite_handler.lambda_handler({}, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["notifications_sent"] == int(expected is not None)
+    if expected is None:
+        send.assert_not_called()
+    else:
+        assert send.call_args.args[:5] == (s3, "test-bucket", "7", config, expected)
+
+
+def test_manual_check_at_655_does_not_send_reminders(monkeypatch):
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 7, 1, 6, 55, tzinfo=recgov.PACIFIC))
+    check = Mock()
+    monkeypatch.setattr(campsite_handler, "check_permit_release_reminders", check)
+    manual = Mock(return_value={"statusCode": 200})
+    monkeypatch.setattr(campsite_handler, "handle_manual_check", manual)
+    event = {"manual_check": True, "user_id": "7"}
+    assert campsite_handler.lambda_handler(event, None) == {"statusCode": 200}
+    manual.assert_called_once_with(event, None)
+    check.assert_not_called()
+
+
+def test_reminder_failure_does_not_break_scheduled_monitoring(monkeypatch, caplog):
+    monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
+    config = {"_user_id": "7", "searches": [{"name": "Camping", "end_date": date.max.isoformat()}]}
+    monkeypatch.setattr(campsite_handler, "get_all_user_configs", Mock(return_value=[config]))
+    monkeypatch.setattr(campsite_handler, "check_permit_release_reminders", Mock(side_effect=RuntimeError))
+    process = Mock(return_value=None)
+    monkeypatch.setattr(campsite_handler, "process_search", process)
+    response = campsite_handler.lambda_handler({}, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["total_searches"] == 1
+    process.assert_called_once_with(config["searches"][0])
+    assert "Permit release reminder check failed: RuntimeError" in caplog.text
 
 
 def test_matches_inclusive_dates_enabled_permits_and_favorites_only():
@@ -66,24 +102,25 @@ def test_six_month_horizon_can_stall_or_advance_multiple_dates():
     }
 
 
-def test_schedule_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
+def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     config = {
         "favorite_permits": ["233262"],
         "searches": [{"search_type": "permit", "permits": [233262], "start_date": "2026-07-01",
                       "end_date": "2026-07-01"}],
         "permit_release_reminders": True,
     }
-    monkeypatch.setenv("ALLOWED_TELEGRAM_USER_IDS", "7, 8, 9, invalid")
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
-    monkeypatch.delenv("TELEGRAM_WEBHOOK_SECRET", raising=False)
-    monkeypatch.setattr(telegram_handler, "reminder_day", lambda event: date(2026, 1, 1))
-    load = Mock(side_effect=lambda bucket, user, **kwargs: config if user != "9" else {
-        **config, "notification_settings": {"telegram_enabled": False},
-    })
-    monkeypatch.setattr(telegram_handler, "load_user_config", load)
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 1, 1, 6, 55, tzinfo=recgov.PACIFIC))
     notify = Mock(return_value={"ok": True})
-    monkeypatch.setattr(telegram_handler, "send_telegram_notification", notify)
+    monkeypatch.setattr(campsite_handler, "send_telegram_notification", notify)
+    monkeypatch.setattr(campsite_handler, "process_search", Mock(return_value=None))
+    configs = {
+        "users/telegram_7.json": config,
+        "users/telegram_8.json": {**config, "searches": []},
+        "users/telegram_9.json": {**config, "notification_settings": {"telegram_enabled": False}},
+        "users/telegram_10.json": {**config, "permit_release_reminders": False},
+    }
 
     claimed = set()
 
@@ -94,26 +131,37 @@ def test_schedule_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
         claimed.add(Key)
 
     s3 = Mock(put_object=put_object)
-    monkeypatch.setattr(telegram_handler.boto3, "client", Mock(return_value=s3))
-    event = scheduled_event("2026-01-01T14:55:00Z")
-    assert telegram_handler.lambda_handler({"body": json.dumps(event)}, None)["statusCode"] == 403
-    assert telegram_handler.lambda_handler(event, None) == {"notifications_sent": 2}
-    assert telegram_handler.lambda_handler(event, None) == {"notifications_sent": 0}
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": key} for key in configs]}
+    s3.get_object.side_effect = lambda *, Bucket, Key: {"Body": BytesIO(json.dumps(configs[Key]).encode())}
+    monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
+
+    def notifications_sent():
+        response = campsite_handler.lambda_handler({}, None)
+        assert response["statusCode"] == 200
+        return json.loads(response["body"])["notifications_sent"]
+
+    assert notifications_sent() == 2
+    assert notifications_sent() == 0
     assert claimed == {
         "users/permit-release-reminders/2026-01-01/7/233262",
         "users/permit-release-reminders/2026-01-01/8/233262",
     }
-    load.assert_any_call("test-bucket", "7", create_if_missing=False)
-    assert [call.args[0] for call in notify.call_args_list] == ["7", "8"]
-    text = notify.call_args.args[1]
+    assert [call.args[:2] for call in notify.call_args_list] == [("test-token", "7"), ("test-token", "8")]
+    assert notify.call_args.kwargs == {"parse_mode": None}
+    text = notify.call_args.args[2]
     assert "6-month rolling: 2026-07-01" in text
     assert "2-week walk-up: 2026-01-15" in text
     assert "https://www.recreation.gov/permits/233262/registration" in text
 
-    monkeypatch.setattr(telegram_handler, "reminder_day", lambda event: date(2026, 1, 2))
-    assert telegram_handler.lambda_handler(scheduled_event("2026-01-02T14:55:00Z"), None) == {
-        "notifications_sent": 2,
-    }
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 1, 2, 6, 55, tzinfo=recgov.PACIFIC))
+    assert notifications_sent() == 2
+
+
+def test_plain_reminder_delivery_does_not_retry_on_ambiguous_failure(monkeypatch):
+    request = Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(campsite_handler.urllib.request, "urlopen", request)
+    assert campsite_handler.send_telegram_notification("test-token", "7", "Reminder", parse_mode=None) is None
+    request.assert_called_once()
 
 
 def test_reminders_command_saves_opt_in_and_favorites_in_private_chat(monkeypatch):

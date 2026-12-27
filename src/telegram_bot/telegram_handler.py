@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 import re
 import recgov
 from mini_app import handle_mini_app_request, mini_app_route, parse_permit_input
-from permit_reminders import is_reminder_event, reminder_day, send_reminders
 
 LOG = logging.getLogger(__name__)
 
@@ -49,7 +48,7 @@ def send_telegram_notification(chat_id, text, bot_token, reply_markup=None, *, p
     
     return json.loads(result)
 
-def load_user_config(bucket_name, user_id, *, create_if_missing=True):
+def load_user_config(bucket_name, user_id):
     """Load user-specific search configuration from S3"""
     s3 = boto3.client('s3')
     config_key = f"users/telegram_{user_id}.json"
@@ -59,8 +58,6 @@ def load_user_config(bucket_name, user_id, *, create_if_missing=True):
         config_content = response['Body'].read().decode('utf-8')
         return json.loads(config_content)
     except s3.exceptions.NoSuchKey:
-        if not create_if_missing:
-            return None
         # Create default config for new user
         default_config = {
             "version": "1.0",
@@ -708,34 +705,12 @@ def handle_manual_check_request(chat_id, bot_token, bucket_name, user_id):
         error_message = f"❌ Error during manual check: {str(e)}\n\nPlease try again or contact support if the issue persists."
         return send_telegram_notification(chat_id, error_message, bot_token)
 
-def allowed_telegram_users():
-    configured_ids = os.environ.get("ALLOWED_TELEGRAM_USER_IDS", "").split(",")
-    return {value for value in map(str.strip, configured_ids) if re.fullmatch(r"[0-9]+", value)}
-
-
 def telegram_bot_handler(event, context):
     """
     Main Telegram Bot Lambda handler - processes incoming webhook messages
     """
     level = getattr(logging, os.environ.get('LOG_LEVEL', 'INFO').upper(), logging.INFO)
     LOG.setLevel(level if isinstance(level, int) else logging.INFO)
-    if is_reminder_event(event):
-        day = reminder_day(event)
-        if day is None:
-            return {"notifications_sent": 0}
-        bucket_name = os.environ["CONFIG_BUCKET"]
-        bot_token = os.environ["TELEGRAM_BOT_TOKEN"]
-        s3 = boto3.client("s3")
-
-        def notify(user_id, text):
-            return send_telegram_notification(user_id, text, bot_token, parse_mode=None)
-
-        sent = 0
-        for user_id in sorted(allowed_telegram_users()):
-            config = load_user_config(bucket_name, user_id, create_if_missing=False)
-            sent += send_reminders(s3, bucket_name, user_id, config, day, notify)
-        return {"notifications_sent": sent}
-
     recgov.begin(context.get_remaining_time_in_millis() / 1000 if context else None, max_age=recgov.MANUAL_TTL)
 
     try:
@@ -790,7 +765,11 @@ def telegram_bot_handler(event, context):
 
         message = update['message']
         user_id = (message.get('from') or {}).get('id')
-        allowed_user_ids = allowed_telegram_users()
+        configured_ids = os.environ.get('ALLOWED_TELEGRAM_USER_IDS', '').split(',')
+        allowed_user_ids = {
+            value for value in map(str.strip, configured_ids)
+            if re.fullmatch(r'[0-9]+', value)
+        }
         if not allowed_user_ids:
             print("WARNING: ALLOWED_TELEGRAM_USER_IDS has no valid IDs; ignoring Telegram messages")
         if str(user_id) not in allowed_user_ids:

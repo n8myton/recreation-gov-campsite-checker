@@ -16,6 +16,7 @@ from html import escape
 import re
 
 import recgov
+from permit_reminders import send_reminders
 
 LOG = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def save_user_config(bucket_name, user_id, config):
         LOG.error("Error saving user config for %s: %s", user_id, e)
         return False
 
-def get_all_user_configs(bucket_name):
+def get_all_user_configs(bucket_name, *, reminders_only=False):
     """Get all user configurations for scheduled monitoring"""
     s3 = boto3.client('s3')
     user_configs = []
@@ -94,7 +95,12 @@ def get_all_user_configs(bucket_name):
             if obj['Key'].endswith('.json'):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
-                if config and (config.get("searches") or build_favorite_weekend_search(config)):
+                if not config:
+                    continue
+                include = config.get("permit_release_reminders") if reminders_only else (
+                    config.get("searches") or build_favorite_weekend_search(config)
+                )
+                if include:
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
                     user_configs.append(config)
@@ -622,7 +628,7 @@ def sanitize_for_telegram(text):
     
     return text
 
-def send_telegram_notification(bot_token, chat_id, message):
+def send_telegram_notification(bot_token, chat_id, message, *, parse_mode="HTML"):
     """Send a message to Telegram"""
     try:
         url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -631,8 +637,9 @@ def send_telegram_notification(bot_token, chat_id, message):
         data = {
             'chat_id': chat_id,
             'text': message,
-            'parse_mode': 'HTML'
         }
+        if parse_mode:
+            data['parse_mode'] = parse_mode
         
         encoded_data = urllib.parse.urlencode(data).encode()
         req = urllib.request.Request(url, data=encoded_data)
@@ -642,6 +649,9 @@ def send_telegram_notification(bot_token, chat_id, message):
             return json.loads(result)
             
     except Exception as e:
+        if not parse_mode:
+            LOG.debug("Telegram plain send failed: %s", type(e).__name__)
+            return None
         LOG.debug("Telegram HTML send failed: %s", type(e).__name__)
         
         # Fallback: try without any parsing
@@ -837,6 +847,31 @@ def handle_manual_check(event, context):
             "body": json.dumps({"error": str(e)})
         }
 
+def check_permit_release_reminders(bucket_name):
+    now = recgov.now()
+    if (now.hour, now.minute) != (6, 55):
+        return 0
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not bot_token:
+        return 0
+
+    def notify(user_id, text):
+        return send_telegram_notification(bot_token, user_id, text, parse_mode=None)
+
+    configs = get_all_user_configs(bucket_name, reminders_only=True)
+    if not configs:
+        return 0
+    s3 = boto3.client("s3")
+    sent = 0
+    for config in configs:
+        user_id = config["_user_id"]
+        try:
+            sent += send_reminders(s3, bucket_name, user_id, config, now.date(), notify)
+        except Exception as error:
+            LOG.error("Permit release reminder check failed for user %s: %s", user_id, type(error).__name__)
+    return sent
+
+
 def campsite_checker_handler(event, context):
     """
     Main Campsite Checker Lambda handler
@@ -873,6 +908,12 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({"error": error_msg})
             }
         
+        notifications_sent = 0
+        try:
+            notifications_sent = check_permit_release_reminders(bucket_name)
+        except Exception as error:
+            LOG.error("Permit release reminder check failed: %s", type(error).__name__)
+
         if not CAMPING_AVAILABLE:
             error_msg = "Camping module not available"
             LOG.error("%s", error_msg)
@@ -890,13 +931,12 @@ def campsite_checker_handler(event, context):
                     "total_searches": 0,
                     "archived_searches": 0,
                     "availabilities_found": 0,
-                    "notifications_sent": 0,
+                    "notifications_sent": notifications_sent,
                     "users_processed": 0
                 })
             }
 
         results = []
-        notifications_sent = 0
         total_searches = 0
         archived_count = 0
         
@@ -912,7 +952,7 @@ def campsite_checker_handler(event, context):
                     "total_searches": 0,
                     "archived_searches": 0,
                     "availabilities_found": 0,
-                    "notifications_sent": 0,
+                    "notifications_sent": notifications_sent,
                     "users_processed": 0
                 })
             }

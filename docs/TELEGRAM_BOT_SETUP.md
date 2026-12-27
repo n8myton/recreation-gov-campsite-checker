@@ -153,14 +153,13 @@ weekend-only searches). Undated favorite permits match both windows without
 a date filter, so they can generate reminders daily. These are calendar
 reminders, not live inventory checks or guarantees of availability.
 
-The Telegram deployment provisions an EventBridge rule for 13:55 and 14:55 UTC;
-the handler accepts only the 6:55 a.m. Pacific occurrence and skips deliveries
-at or after 7:00 a.m. The deploy identity needs `events:PutRule`,
-`events:PutTargets`, `lambda:AddPermission` and `lambda:GetFunctionConfiguration`
-in addition to the usual update permission. The bot uses its existing S3
-`s3:PutObject` access under `users/` to atomically claim each Pacific date,
-Telegram user and permit before sending. Failed or ambiguous Telegram sends
-retain the claim to prevent duplicate messages.
+The `campbot` Lambda uses its existing once-per-minute schedule and checks
+reminders only during the 6:55 a.m. minute in `America/Los_Angeles`, year-round.
+No new EventBridge rule or deploy permissions are needed. The checker uses its
+existing `CONFIG_BUCKET` and `TELEGRAM_BOT_TOKEN`; its execution role needs
+`s3:PutObject` under `users/permit-release-reminders/` to atomically claim each
+Pacific date, Telegram user and permit before sending. Failed or ambiguous
+Telegram sends retain the claim to prevent duplicate messages.
 
 ## 🔧 IAM Permissions
 

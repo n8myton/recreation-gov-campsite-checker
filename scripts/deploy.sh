@@ -31,33 +31,6 @@ if ! aws sts get-caller-identity &> /dev/null; then
     exit 1
 fi
 
-configure_permit_reminders() {
-    local function_name="$1"
-    local rule_name="campbot-permit-release-reminders"
-    local function_arn rule_arn permission_result failed_targets
-
-    function_arn=$(aws lambda get-function-configuration --function-name "$function_name" \
-        --query FunctionArn --output text)
-    rule_arn=$(aws events put-rule --name "$rule_name" --schedule-expression 'cron(55 13,14 * * ? *)' \
-        --state ENABLED --query RuleArn --output text)
-
-    if ! permission_result=$(aws lambda add-permission --function-name "$function_name" \
-        --statement-id "$rule_name" --action lambda:InvokeFunction --principal events.amazonaws.com \
-        --source-arn "$rule_arn" 2>&1); then
-        if [[ "$permission_result" != *ResourceConflictException* ]]; then
-            echo "$permission_result" >&2
-            return 1
-        fi
-    fi
-
-    failed_targets=$(aws events put-targets --rule "$rule_name" \
-        --targets "Id=telegram-bot,Arn=$function_arn" --query FailedEntryCount --output text)
-    if [[ "$failed_targets" != "0" ]]; then
-        echo "Failed to configure the permit reminder EventBridge target." >&2
-        return 1
-    fi
-}
-
 # Function to deploy Telegram Bot
 deploy_telegram() {
     echo -e "${YELLOW}🤖 Deploying Telegram Bot...${NC}"
@@ -75,9 +48,6 @@ deploy_telegram() {
         --zip-file "fileb://$DEPLOYMENT_DIR/telegram_bot.zip" \
         --output text \
         --query 'LastModified'
-
-    aws lambda wait function-updated --function-name "$FUNCTION_NAME"
-    configure_permit_reminders "$FUNCTION_NAME"
     
     echo -e "${GREEN}✅ Telegram bot deployed!${NC}"
     echo ""
