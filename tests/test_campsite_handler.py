@@ -38,6 +38,7 @@ def test_planned_permit_reminders_are_opt_in_and_deduplicated(monkeypatch):
     monkeypatch.setattr(handler.recgov, "now", lambda: datetime(2026, 1, 1, 7, tzinfo=handler.recgov.PACIFIC))
     s3 = Mock()
     monkeypatch.setattr(handler.boto3, "client", lambda _: s3)
+    s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
     send = Mock(return_value={"ok": True})
     record = Mock()
     monkeypatch.setattr(handler, "send_telegram_notification", send)
@@ -51,9 +52,29 @@ def test_planned_permit_reminders_are_opt_in_and_deduplicated(monkeypatch):
     assert all(item.kwargs["IfNoneMatch"] == "*" for item in s3.put_object.call_args_list)
     assert "https://www.recreation.gov/permits/445860" in send.call_args_list[0].args[2]
     assert record.call_count == 2
-    s3.put_object.side_effect = ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
+    s3.head_object.side_effect = None
     assert handler.send_planned_permit_reminders("bucket", config) == 0
     assert send.call_count == 2
+
+
+def test_failed_permit_reminder_is_retried_and_only_marked_after_delivery(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler.recgov, "now", lambda: datetime(2026, 1, 1, 7, tzinfo=handler.recgov.PACIFIC))
+    s3 = Mock()
+    s3.head_object.side_effect = ClientError({"Error": {"Code": "404"}}, "HeadObject")
+    monkeypatch.setattr(handler.boto3, "client", lambda _: s3)
+    sender = Mock(side_effect=[None, {"ok": True}])
+    history = Mock()
+    monkeypatch.setattr(handler, "send_telegram_notification", sender)
+    monkeypatch.setattr(handler, "record_delivered_notification", history)
+    config = {"_user_id": "12", "settings": {"permit_reminders": {"weekends": True}}}
+    assert handler.send_planned_permit_reminders("bucket", config) == 0
+    s3.put_object.assert_not_called()
+    history.assert_not_called()
+    assert handler.send_planned_permit_reminders("bucket", config) == 1
+    s3.put_object.assert_called_once()
+    history.assert_called_once()
+    assert sender.call_count == 2
 
 
 @pytest.fixture

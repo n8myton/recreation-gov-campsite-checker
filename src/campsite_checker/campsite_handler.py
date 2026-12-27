@@ -933,16 +933,23 @@ def send_planned_permit_reminders(bucket, config):
     s3 = boto3.client("s3")
     sent = 0
     for kind, title, message in reminders:
+        key = f"users/permit-reminders/{user_id}/{today}/{kind}"
         try:
-            s3.put_object(Bucket=bucket, Key=f"users/permit-reminders/{user_id}/{today}/{kind}",
-                          Body=b"", IfNoneMatch="*")
+            s3.head_object(Bucket=bucket, Key=key)
+            continue
+        except ClientError as error:
+            if error.response["Error"]["Code"] not in ("NotFound", "NoSuchKey", "404"):
+                LOG.warning("Could not check permit reminder marker: %s", type(error).__name__)
+                continue
+        if not (send_telegram_notification(token, user_id, message) or {}).get("ok"):
+            continue
+        try:
+            s3.put_object(Bucket=bucket, Key=key, Body=b"", IfNoneMatch="*")
         except ClientError as error:
             if error.response["Error"]["Code"] not in ("PreconditionFailed", "412"):
-                LOG.warning("Could not claim permit reminder: %s", type(error).__name__)
-            continue
-        if (send_telegram_notification(token, user_id, message) or {}).get("ok"):
-            record_delivered_notification(user_id, "reminder", title, message)
-            sent += 1
+                LOG.warning("Could not save permit reminder delivery: %s", type(error).__name__)
+        record_delivered_notification(user_id, "reminder", title, message)
+        sent += 1
     return sent
 
 
