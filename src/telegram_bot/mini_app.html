@@ -871,8 +871,9 @@
         job.error = error.message;
       }
     };
-    for (let index = 0; index < jobs.length && version === radarVersion; index += 3) {
-      await Promise.all(jobs.slice(index, index + 3).map(fetchJob));
+    // One at a time so the server's request spacing applies across favorites.
+    for (let index = 0; index < jobs.length && version === radarVersion; index += 1) {
+      await fetchJob(jobs[index]);
     }
     if (version !== radarVersion || !jobs.length) return;
     radarData.pending = false;

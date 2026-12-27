@@ -10,8 +10,11 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode
 from urllib.request import Request, urlopen
+
+import recgov
 
 
 RECREATION_URL = "https://www.recreation.gov"
@@ -49,6 +52,18 @@ def validate_telegram_init_data(init_data: str, bot_token: str, max_age_seconds:
     if not isinstance(user, dict) or type(user.get("id")) is not int or user["id"] <= 0:
         raise ValueError("Invalid Telegram user.")
     return user
+
+
+def fetch_json(request, timeout):
+    recgov.before_request()
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            payload = json.load(response)
+    except HTTPError as error:
+        recgov.record_response(error.code, error.headers.get("Retry-After") if error.headers else None)
+        raise
+    recgov.record_response(200)
+    return payload
 
 
 def campground_id(value):
@@ -97,8 +112,7 @@ def search_campgrounds(query: str, limit: int = 15) -> list[dict]:
         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
     )
     try:
-        with urlopen(request, timeout=8) as response:
-            rows = json.load(response)["results"]
+        rows = fetch_json(request, 8)["results"]
         if not isinstance(rows, list):
             raise ValueError("Unexpected campground results")
     except (OSError, ValueError, KeyError, TypeError):
@@ -146,13 +160,17 @@ def availability_window(start_date, end_date):
 
 
 def fetch_availability_month(park_id, month):
+    entry = recgov.load_month("campground", park_id, month)
+    if entry and "data" in entry:
+        return entry["data"]["campsites"]
     query = urlencode({"start_date": f"{month.isoformat()}T00:00:00.000Z"})
     request = Request(
         f"{RECREATION_URL}/api/camps/availability/campground/{park_id}/month?{query}",
         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
     )
-    with urlopen(request, timeout=4) as response:
-        return json.load(response)["campsites"]
+    campsites = fetch_json(request, 4)["campsites"]
+    recgov.save(recgov.month_key("campground", park_id, month), data={"campsites": recgov.trim_campsites(campsites)})
+    return campsites
 
 
 def availability_stretches(dates):
@@ -178,6 +196,8 @@ def fetch_campground_availability(park_id, start_date, end_date, *, weekends_onl
     while month < end:
         months.append(month)
         month = (month + timedelta(days=32)).replace(day=1)
+    this_month = recgov.today().replace(day=1)
+    months = [month for month in months if month >= this_month]
     counts = {}
     for offset in range((end - start).days):
         night = start + timedelta(days=offset)
@@ -185,7 +205,7 @@ def fetch_campground_availability(park_id, start_date, end_date, *, weekends_onl
             counts[night.isoformat()] = 0
 
     sites = {}
-    with ThreadPoolExecutor(max_workers=len(months)) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, len(months))) as pool:
         for rows in pool.map(fetch_month, [park_id] * len(months), months):
             for site_id, row in rows.items():
                 if not re.fullmatch(r"[0-9]+", site_id):
@@ -486,6 +506,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         except (ValueError, TypeError, OverflowError) as error:
             return json_response(400, {"error": str(error)})
         try:
+            recgov.set_max_age(recgov.BROWSE_TTL)
             options = {"weekends_only": query.get("weekends_only") == "true"}
             if query.get("include_all_sites") == "true":
                 options["include_all_sites"] = True
@@ -514,6 +535,8 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
 
     config = load_config_fn(bucket_name, user_id)
     if action == "check":
+        # A full check reads back what campbot just fetched instead of querying again.
+        recgov.set_max_age(recgov.MANUAL_TTL)
         if name is None and manual_check_fn is not None:
             manual_check_fn(user_id, bot_token, bucket_name, user_id)
         return json_response(200, {

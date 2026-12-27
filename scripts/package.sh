@@ -27,6 +27,7 @@ package_telegram() {
     
     # boto3 is included in the Lambda runtime.
     zip "$DEPLOYMENT_DIR/telegram_bot.zip" telegram_handler.py mini_app.py mini_app.html
+    zip -j "$DEPLOYMENT_DIR/telegram_bot.zip" ../campsite_checker/recgov.py
     
     # Check size
     SIZE=$(du -h "$DEPLOYMENT_DIR/telegram_bot.zip" | cut -f1)
@@ -52,6 +53,7 @@ package_campbot() {
     cp "$PROJECT_ROOT/src/campsite_checker/campsite_handler.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/camping.py" "$TEMP_DIR/"
     cp "$PROJECT_ROOT/src/campsite_checker/permits.py" "$TEMP_DIR/"
+    cp "$PROJECT_ROOT/src/campsite_checker/recgov.py" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/clients" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/enums" "$TEMP_DIR/"
     cp -r "$PROJECT_ROOT/src/campsite_checker/utils" "$TEMP_DIR/"

@@ -13,6 +13,7 @@ import os
 import boto3
 from datetime import datetime, timedelta
 import re
+import recgov
 from mini_app import handle_mini_app_request, mini_app_route, parse_permit_input
 
 LOG = logging.getLogger(__name__)
@@ -186,7 +187,7 @@ I'll help you monitor recreation.gov campsites and wilderness permits and notify
 
 *Getting Started:*
 1. Use `/add` or `/addpermit` to create your first search
-2. I'll check every minute automatically
+2. I'll check every few minutes, pausing 11pm-6am Pacific
 3. You'll get notified here when availability is found!
 
 *Example:* `/addpermit "Wilderness Trip" 2027-07-04 2027-07-06 445859`"""
@@ -399,7 +400,7 @@ Please provide the park ID number.
 {resource}
 🔔 *Status:* Enabled
 
-I'll check this search every minute and notify you when {availability} become available! 🎉
+I'll check this search every few minutes (paused 11pm-6am Pacific) and notify you when {availability} become available! 🎉
 
 Use `/list` to see all your searches."""
             
@@ -667,6 +668,7 @@ def telegram_bot_handler(event, context):
     """
     level = getattr(logging, os.environ.get('LOG_LEVEL', 'INFO').upper(), logging.INFO)
     LOG.setLevel(level if isinstance(level, int) else logging.INFO)
+    recgov.begin(context.get_remaining_time_in_millis() / 1000 if context else None, max_age=recgov.MANUAL_TTL)
 
     try:
         bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
