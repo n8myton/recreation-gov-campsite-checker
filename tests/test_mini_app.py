@@ -607,6 +607,37 @@ def test_favorite_permits_lifecycle(app):
     assert json.loads(response["body"]) == {"favorite_permits": []}
 
 
+@pytest.mark.parametrize("division_id", ["8562", None])
+def test_removing_favorite_permit_preserves_other_trailheads(app, division_id):
+    request, _, _, _, storage = app
+    permit_id = "445856"
+    removed = {"permit_id": permit_id, "division_id": division_id, "name": "Incredible Hulk"}
+    remaining = {"permit_id": permit_id, "division_id": "85621", "name": "Other trailhead"}
+    assert request("POST", "favorite_permits", {
+        "action": "add_many", "permits": [removed, remaining],
+    })["statusCode"] == 200
+    remaining_date = "85621:2026-07-04"
+    state = {
+        "has_sites": True, "site_count": 2,
+        "favorite_permit_dates": ["8562:2026-07-03", remaining_date],
+    }
+    unrelated = {"has_sites": False}
+    storage["favorite_permit_weekend_alerts"] = {
+        "enabled": True, "last_availability_states": {permit_id: state, "233262": unrelated},
+    }
+    response = request("POST", "favorite_permits", {
+        "action": "remove", "permit_id": permit_id, "division_id": division_id,
+    })
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"]) == {
+        "favorite_permits": [{**remaining, "id": "445856:85621"}],
+    }
+    expected = {"233262": unrelated}
+    if division_id:
+        expected[permit_id] = {**state, "favorite_permit_dates": [remaining_date]}
+    assert storage["favorite_permit_weekend_alerts"]["last_availability_states"] == expected
+
+
 def test_favorite_permit_alert_settings(app):
     request, _, save, _, storage = app
     assert request("POST", "favorite_permit_alerts", {"enabled": True})["statusCode"] == 200

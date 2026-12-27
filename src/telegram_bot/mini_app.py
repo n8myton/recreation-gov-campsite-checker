@@ -720,10 +720,23 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
             return json_response(400, {"error": str(error)})
         states = permit_alerts.get("last_availability_states")
         if states and updated != favorite_permits:
-            changed_ids = {permit["permit_id"] for permit in (*favorite_permits, *updated)
-                           if permit not in favorite_permits or permit not in updated}
-            permit_alerts["last_availability_states"] = {key: value for key, value in states.items()
-                                                          if key not in changed_ids}
+            states = states.copy()
+            if data["action"] == "remove":
+                removed = next(permit for permit in favorite_permits if permit not in updated)
+                permit_id = removed["permit_id"]
+                division_id = removed.get("division_id")
+                if not division_id or not any(permit["permit_id"] == permit_id for permit in updated):
+                    states.pop(permit_id, None)
+                elif permit_id in states and "favorite_permit_dates" in states[permit_id]:
+                    state = states[permit_id]
+                    states[permit_id] = {**state, "favorite_permit_dates": [
+                        entry for entry in state["favorite_permit_dates"] if entry.partition(":")[0] != division_id
+                    ]}
+            else:
+                for permit in updated:
+                    if permit not in favorite_permits:
+                        states.pop(permit["permit_id"], None)
+            permit_alerts["last_availability_states"] = states
             config = {**config, "favorite_permit_weekend_alerts": permit_alerts}
         if not save_config_fn(bucket_name, user_id, {**config, "favorite_permits": updated}):
             return json_response(500, {"error": "Couldn't save your favorite permits."})
