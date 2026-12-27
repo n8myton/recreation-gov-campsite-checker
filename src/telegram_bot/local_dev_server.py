@@ -6,10 +6,13 @@ import hmac
 import json
 import os
 import secrets
+import sys
 import time
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qsl, urlencode, urlsplit
+
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "campsite_checker"))
 
 from mini_app import campground_id, fetch_campground_availability, handle_mini_app_request, new_search
 

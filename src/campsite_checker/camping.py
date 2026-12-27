@@ -30,7 +30,7 @@ LOG.addHandler(sh)
 
 
 def get_park_information(
-    park_id, start_date, end_date, campsite_type=None, campsite_ids=(), excluded_site_ids=[]
+    park_id, start_date, end_date, campsite_type=None, campsite_ids=(), excluded_site_ids=[], not_before=None
 ):
     """
     This function consumes the user intent, collects the necessary information
@@ -59,6 +59,9 @@ def get_park_information(
     months = list(
         rrule.rrule(rrule.MONTHLY, dtstart=start_of_month, until=end_date)
     )
+
+    if not_before:
+        months = [month for month in months if (month.year, month.month) >= (not_before.year, not_before.month)]
 
     # Get data for each month.
     api_data = []
@@ -277,10 +280,11 @@ def find_mixed_site_plans(
 
 def check_park(
     park_id, start_date, end_date, campsite_type, campsite_ids=(), nights=None, weekends_only=False, excluded_site_ids=[],
-    allow_mixed_sites=False,
+    allow_mixed_sites=False, not_before=None,
 ):
     park_information = get_park_information(
         park_id, start_date, end_date, campsite_type, campsite_ids, excluded_site_ids=excluded_site_ids,
+        not_before=not_before,
     )
     if LOG.isEnabledFor(logging.DEBUG):
         LOG.debug(

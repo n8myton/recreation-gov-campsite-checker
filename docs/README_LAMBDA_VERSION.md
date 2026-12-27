@@ -79,7 +79,7 @@ This is a serverless AWS Lambda system with **two separate functions** that auto
    - Bot Lambda ↔ S3 (read/write user configs)
    - Bot Lambda → Telegram API (send response)
 
-2. **Scheduled Monitoring Flow** (every minute)
+2. **Scheduled Monitoring Flow** (triggered every minute; Recreation.gov is polled every 5 minutes, 30 for months further out, and not 11pm-6am Pacific)
    - EventBridge → Campsite Checker Lambda
    - Checker reads ALL user configs from S3
    - Checker → Recreation.gov API (check availability)

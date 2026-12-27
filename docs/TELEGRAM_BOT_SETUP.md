@@ -219,7 +219,7 @@ After setup:
 1. Users find your bot on Telegram
 2. They send `/start` to begin
 3. They add searches with `/add`
-4. Bot checks automatically every minute
+4. Bot checks automatically every 5 minutes (30 for months further out), paused 11pm-6am Pacific
 5. Users get notified when campsites are found
 
 No AWS knowledge required for users! 🎉

@@ -15,7 +15,12 @@ from datetime import date, datetime, timedelta, timezone
 from html import escape
 import re
 
+import recgov
+
 LOG = logging.getLogger(__name__)
+
+# Manual checks must leave the calling Lambda and API Gateway time to respond.
+MANUAL_CHECK_BUDGET = 22
 
 # Load environment variables when running locally (only import dotenv if available)
 try:
@@ -356,6 +361,7 @@ def process_search(search_config, *, favorite_weekends=False):
                     weekends_only=search_config.get('weekends_only', False),
                     excluded_site_ids=[],
                     allow_mixed_sites=allow_mixed_sites,
+                    not_before=recgov.today(),
                 )
             except Exception as error:
                 if not favorite_weekends:
@@ -394,11 +400,14 @@ def process_search(search_config, *, favorite_weekends=False):
         return result
         
     except Exception as e:
-        return {
+        result = {
             'search_name': search_config.get('name', 'Unknown'),
             'error': str(e),
             'has_availabilities': False
         }
+        if isinstance(e, recgov.Unavailable) or getattr(e, 'status_code', None) in recgov.BACKOFF:
+            result['transient'] = True
+        return result
 
 def process_permit_search(search_config):
     if not PERMITS_AVAILABLE:
@@ -409,6 +418,10 @@ def process_permit_search(search_config):
     end_date = datetime.strptime(search_config['end_date'], '%Y-%m-%d')
     search_name = search_config.get('name', 'Unnamed Search')
     LOG.debug("Processing permit search: %s", search_name)
+
+    today = datetime.combine(recgov.today(), datetime.min.time())
+    if start_date < today <= end_date:
+        start_date = today
 
     info_by_permit_id = {
         permit_id: check_permit(
@@ -439,7 +452,7 @@ def notify_user(result, user_config, search_config):
     
     # Check for errors - only notify for important ones (not transient API issues)
     if result.get('error'):
-        if _should_notify_error(result.get('error')):
+        if not result.get('transient') and _should_notify_error(result.get('error')):
             return _send_error_notification(result, user_config)
         else:
             # Transient error (429, timeout, etc.) - log but don't notify
@@ -760,7 +773,7 @@ def handle_manual_check(event, context):
                     LOG.info("Sent availability notification for %s", search_name)
                 elif result.get('error') and bot_token and chat_id:
                     # Only notify for important errors (not transient API issues)
-                    if _should_notify_error(result['error']):
+                    if not result.get('transient') and _should_notify_error(result['error']):
                         error_message = f"⚠️ <b>Error in search: {search_name}</b>\n\n{result['error']}\n\nPlease check your search criteria."
                         send_telegram_notification(bot_token, chat_id, error_message)
                         LOG.info("Sent error notification for %s", search_name)
@@ -780,14 +793,21 @@ def handle_manual_check(event, context):
                 results.append(error_result)
         
         # Send summary message
-        errors = len([r for r in results if r.get('error')])
+        unavailable = len([r for r in results if r.get('transient')])
+        errors = len([r for r in results if r.get('error') and not r.get('transient')])
         if availabilities_found > 0:
             summary = f"✅ <b>Manual Check Complete!</b>\n\n🎉 Found availability in {availabilities_found} of {len(enabled_searches)} searches!\n\nDetailed results were sent above. 🏕️"
+        elif enabled_searches and unavailable == len(enabled_searches):
+            summary = "✅ <b>Manual Check Complete!</b>"
         elif enabled_searches:
-            summary = f"✅ <b>Manual Check Complete!</b>\n\n❌ No availability found in {len(enabled_searches)} search(es).\n\nI'll keep monitoring automatically every minute. 🔍"
+            summary = f"✅ <b>Manual Check Complete!</b>\n\n❌ No availability found in {len(enabled_searches) - unavailable} search(es).\n\nI'll keep monitoring automatically. 🔍"
         else:
             summary = "✅ <b>Manual Check Complete!</b>\n\nNo enabled searches remain to check."
         
+        if unavailable:
+            summary += (f"\n\n⏳ {unavailable} search(es) couldn't be checked right now because Recreation.gov "
+                        "is limiting requests or time ran out. They'll be retried automatically.")
+
         if errors > 0:
             summary += f"\n\n⚠️ {errors} search(es) had errors - check your search criteria."
         
@@ -831,9 +851,15 @@ def campsite_checker_handler(event, context):
         logging.getLogger(RecreationClient.__module__).setLevel(level)
         RecreationClient.clear_cache()
 
+    manual = bool(event.get('manual_check') and event.get('user_id'))
+    remaining = context.get_remaining_time_in_millis() / 1000 if context else None
+    if manual:
+        remaining = min(remaining or MANUAL_CHECK_BUDGET, MANUAL_CHECK_BUDGET)
+    recgov.begin(remaining, max_age=recgov.MANUAL_TTL if manual else None)
+
     try:
         # Check if this is a manual check request from Telegram bot
-        if event.get('manual_check') and event.get('user_id'):
+        if manual:
             return handle_manual_check(event, context)
         
         # Scheduled monitoring logic - multi-user mode
@@ -855,6 +881,20 @@ def campsite_checker_handler(event, context):
                 "body": json.dumps({"error": error_msg})
             }
         
+        if recgov.is_quiet_hours():
+            LOG.info("Quiet hours; skipping scheduled check")
+            return {
+                "statusCode": 200,
+                "body": json.dumps({
+                    "message": "Quiet hours",
+                    "total_searches": 0,
+                    "archived_searches": 0,
+                    "availabilities_found": 0,
+                    "notifications_sent": 0,
+                    "users_processed": 0
+                })
+            }
+
         results = []
         notifications_sent = 0
         total_searches = 0
