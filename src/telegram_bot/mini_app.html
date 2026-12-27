@@ -137,6 +137,7 @@
     summary { cursor: pointer; min-height: var(--touch); align-content: center; font-weight: 700; font-size: .83rem; }
     .overflow-menu > summary { display: grid; place-items: center; min-width: var(--touch); border: 1px solid var(--line); border-radius: var(--radius); font-size: 1.2rem; }
     .overflow-items { display: grid; position: absolute; z-index: 2; inset: 100% 0 auto auto; min-width: 8rem; gap: 4px; }
+    .overflow-menu.opens-up > .overflow-items { top: auto; bottom: calc(100% + 6px); }
     .search-detail > summary { color: var(--accent-ink); }
     .danger-text { color: var(--danger); }
     .ghost { background: transparent; border-color: transparent; color: var(--accent-ink); }
@@ -863,6 +864,13 @@
     return links;
   }
 
+  function positionSearchMenu(overflow, menu) {
+    if (!overflow.open) return;
+    const navTop = document.querySelector('.bottom-nav').getBoundingClientRect().top;
+    const {bottom} = overflow.getBoundingClientRect();
+    overflow.classList.toggle('opens-up', bottom + menu.getBoundingClientRect().height > navTop);
+  }
+
   function searchCard(search, archived) {
     const permit = search.search_type === 'permit';
     const active = search.enabled !== false;
@@ -905,6 +913,7 @@
     const more = element('summary', '⋯');
     more.setAttribute('aria-label', 'More actions for ' + search.name);
     const menu = element('div', undefined, 'panel overflow-items');
+    overflow.addEventListener('toggle', () => positionSearchMenu(overflow, menu));
     const action = (handler) => () => { overflow.open = false; handler(); };
     menu.append(button(active ? 'Pause' : 'Resume', action(() => update('toggle', search.name))),
       button('Check', action(() => runCheck(search.name))),

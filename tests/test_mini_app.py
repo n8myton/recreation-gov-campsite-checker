@@ -197,6 +197,37 @@ def test_enter_searches_permits_without_submitting_the_form(app):
     assert completed.returncode == 0, completed.stderr
 
 
+def test_search_overflow_menu_opens_above_the_bottom_navigation_when_needed(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the search menu.")
+    request, *_ = app
+    html = request()["body"]
+    placement = html[html.index("  function positionSearchMenu("):html.index("  function searchCard(")]
+    script = """
+      const assert = require('node:assert/strict');
+      let bottom = 700, opensUp;
+      const document = {querySelector: () => ({getBoundingClientRect: () => ({top: 736})})};
+      const overflow = {
+        open: true, getBoundingClientRect: () => ({bottom}),
+        classList: {toggle: (name, value) => { assert.equal(name, 'opens-up'); opensUp = value; }},
+      };
+      const menu = {getBoundingClientRect: () => ({height: 150})};
+    """ + placement + """
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, true);
+      bottom = 400;
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, false);
+      overflow.open = false;
+      bottom = 700;
+      positionSearchMenu(overflow, menu);
+      assert.equal(opensUp, false);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_mobile_theme_colors_preserve_readable_contrast(app):
     node = shutil.which("node")
     if not node:
