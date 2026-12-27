@@ -645,6 +645,7 @@ def test_search_lifecycle(app, valid_search):
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
         "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
+        "is_admin": True, "limits": {"max_searches": 5, "max_favorites": 10},
     }
     load.assert_called_once_with("bucket", USER["id"])
 
@@ -836,6 +837,7 @@ def test_searches_includes_archived_searches(app):
         "favorite_permits": [],
         "favorite_permit_weekend_alerts": {"enabled": False, "weeks": 12, "group_size": 2},
         "settings": mini_app.SETTINGS_DEFAULTS, "api_health": mini_app.recgov.get_api_health(),
+        "is_admin": True, "limits": {"max_searches": 5, "max_favorites": 10},
     }
 
 

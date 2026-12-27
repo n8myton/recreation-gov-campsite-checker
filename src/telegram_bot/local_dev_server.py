@@ -8,8 +8,10 @@ import os
 import secrets
 import sys
 import time
+from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "campsite_checker"))
@@ -101,6 +103,9 @@ def main():
 
     token = secrets.token_hex(32)
     config = {"searches": [], "archived_searches": []}
+    configs = {1: config}
+    access_state = {"invites_enabled": True, "users": {}, "invites": {}}
+    demo_lock = Lock()
     demo_health = {"state": "throttled", "status": 429, "failures": 1,
                    "retry_until": time.time() + 300, "last_ok_at": time.time() - 180,
                    "last_error_at": time.time()}
@@ -165,10 +170,23 @@ def main():
             "created_at": (today - timedelta(days=30)).isoformat(),
             "archived_at": (today - timedelta(days=8)).isoformat(),
         })
+        joined = datetime.now(timezone.utc).isoformat()
+        for user_id, name, username, inviter, inviter_name, sample in (
+            (2, "Riley", "rileytrails", 1, "Camper", config["searches"][0]),
+            (3, "Morgan", "morganoutdoors", 2, "Riley", config["searches"][1]),
+        ):
+            access_state["users"][str(user_id)] = {
+                "id": user_id, "first_name": name, "username": username, "invited_by": inviter,
+                "invited_by_name": inviter_name, "joined_at": joined,
+            }
+            configs[user_id] = {"searches": [deepcopy(sample)]}
 
-    def save_config(_bucket, _user, updated):
-        config.update(updated)
+    def save_config(_bucket, user, updated):
+        configs[user] = updated
         return True
+
+    def save_access(_bucket, updated):
+        access_state.update(updated)
 
     class Handler(BaseHTTPRequestHandler):
         def dispatch(self):
@@ -180,20 +198,26 @@ def main():
                 secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
                 fields["hash"] = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
                 headers["X-Telegram-Init-Data"] = urlencode(fields)
-            response = handle_mini_app_request({
+            event = {
                 "httpMethod": self.command,
                 "path": url.path,
                 "queryStringParameters": dict(parse_qsl(url.query, keep_blank_values=True)),
                 "headers": headers,
                 "body": self.rfile.read(int(self.headers.get("Content-Length", 0))),
-            }, token, "local", lambda *_: config, save_config, **(
+            }
+            with demo_lock:
+                response = handle_mini_app_request(event, token, "local", lambda _, user: configs.get(user),
+                                                   save_config, **(
                 {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds,
                  "find_permits": demo_permits, "find_permit_divisions": demo_permit_divisions,
                  "fetch_permit_available": demo_permit_availability,
                  "load_notifications_fn": lambda *_: demo_notifications,
-                 "get_api_health_fn": lambda: demo_health}
+                 "get_api_health_fn": lambda: demo_health,
+                 "load_access_state_fn": lambda _: deepcopy(access_state), "save_access_state_fn": save_access,
+                 "get_all_configs_fn": lambda _: [{**item, "user_id": user} for user, item in configs.items()],
+                 "get_bot_username_fn": lambda _: "CampbotDemoBot"}
                 if args.demo else {}
-            ))
+                ))
             self.send_response(response["statusCode"])
             for key, value in response["headers"].items():
                 self.send_header(key, value)

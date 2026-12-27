@@ -26,7 +26,7 @@ package_telegram() (
     build_dir=$(mktemp -d)
     trap 'rm -rf "$build_dir"' EXIT
     python3 -m pip install -q -r "$telegram_dir/telegram_requirements.txt" -t "$build_dir"
-    cp "$telegram_dir"/{telegram_handler.py,mini_app.py,mini_app.html,sierra_permits.py} "$build_dir/"
+    cp "$telegram_dir"/{telegram_handler.py,access_control.py,mini_app.py,mini_app.html,sierra_permits.py} "$build_dir/"
     cp "$campbot_dir"/{recgov.py,notification_history.py,permit_reminders.py} "$build_dir/"
     cp -r "$campbot_dir"/{clients,enums,utils} "$build_dir/"
 
