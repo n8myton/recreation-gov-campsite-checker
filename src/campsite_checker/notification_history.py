@@ -15,7 +15,7 @@ def _read(s3, bucket, key):
     try:
         obj = s3.get_object(Bucket=bucket, Key=key)
     except ClientError as error:
-        if error.response["Error"]["Code"] in ("NoSuchKey", "404"):
+        if error.response["Error"]["Code"] in ("NoSuchKey", "404", "AccessDenied"):
             return [], {"IfNoneMatch": "*"}
         raise
     return json.loads(obj["Body"].read()), {"IfMatch": obj["ETag"]}

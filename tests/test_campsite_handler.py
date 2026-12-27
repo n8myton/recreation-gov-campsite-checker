@@ -11,10 +11,11 @@ import campsite_handler as handler
 import notification_history
 
 
-def test_notification_history_cap_empty_and_write_conflict(monkeypatch):
+@pytest.mark.parametrize("error_code", ["NoSuchKey", "AccessDenied"])
+def test_notification_history_cap_empty_and_write_conflict(monkeypatch, error_code):
     s3 = Mock()
     monkeypatch.setattr(notification_history.boto3, "client", lambda _: s3)
-    not_found = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+    not_found = ClientError({"Error": {"Code": error_code}}, "GetObject")
     s3.get_object.side_effect = not_found
     assert handler.load_notifications("bucket", 12) == []
     old = [{"timestamp": f"2026-01-01T00:00:{i:02}Z"} for i in range(50)]
