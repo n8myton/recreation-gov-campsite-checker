@@ -155,9 +155,7 @@ def test_429_backs_off_doubles_and_resets(s3, clock, upstream):
         with pytest.raises(recgov.Blocked):
             RecreationClient.get_availability("456", MARCH)
         recgov.record_response(200)
-        assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {
-            **state, "last_ok_at": clock.now,
-        }
+        assert json.loads(s3.objects["users/_recgov/backoff.json"]) == state
         clock.now = state["until"]
     assert waits == [300, 600, 1200]
     assert upstream.call_count == 3
@@ -169,14 +167,17 @@ def test_429_backs_off_doubles_and_resets(s3, clock, upstream):
     assert recovered["last_ok_at"] == clock.now
 
 
-def test_success_refreshes_shared_backoff_before_updating_health(s3, clock):
+def test_success_refreshes_shared_backoff_without_writing_during_pause(s3, clock, monkeypatch):
     recgov.record_response(200)
     remote = {"status": 429, "until": clock.now + 900, "failures": 3,
               "last_error_at": clock.now + 1, "notified": True}
     s3.objects["users/_recgov/backoff.json"] = json.dumps(remote).encode()
     clock.now += 2
+    write = Mock(wraps=recgov._write)
+    monkeypatch.setattr(recgov, "_write", write)
     recgov.record_response(200)
-    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == {**remote, "last_ok_at": clock.now}
+    write.assert_not_called()
+    assert json.loads(s3.objects["users/_recgov/backoff.json"]) == remote
     with pytest.raises(recgov.Blocked):
         recgov.before_request()
 

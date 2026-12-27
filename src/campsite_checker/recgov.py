@@ -241,10 +241,10 @@ def record_response(status, retry_after=None):
             stored = _read(BACKOFF_KEY)
             if isinstance(stored, dict):
                 state = _backoff = stored
-            active = current < state.get("until", 0)
-            if (not active and state.get("status")
-                or "last_ok_at" not in state or current - state["last_ok_at"] >= BROWSE_TTL):
-                _backoff = state.copy() if active else {
+            if time.time() < state.get("until", 0):
+                return
+            if state.get("status") or "last_ok_at" not in state or current - state["last_ok_at"] >= BROWSE_TTL:
+                _backoff = {
                     key: state[key] for key in ("last_error_at",) if key in state
                 }
                 _backoff["last_ok_at"] = current
