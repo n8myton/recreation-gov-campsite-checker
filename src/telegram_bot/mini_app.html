@@ -263,6 +263,10 @@
     .alert-row .option, .alert-row button { white-space: nowrap; }
     .alert-row button { font-size: .75rem; padding-inline: 8px; }
     .alert-options { display: grid; gap: var(--space-2); }
+    .reminder-target { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--subtle); border-radius: 12px; padding: 8px 10px; }
+    .reminder-target div { min-width: 0; overflow-wrap: anywhere; }
+    #permit-reminder-form { border-top: 1px solid var(--line); padding-top: 10px; }
     #permit-initial-state:empty { display: none; }
     .permit-calendar-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .permit-calendar-title button { padding-inline: 8px; flex: none; }
@@ -425,6 +429,23 @@
           </div>
         </div>
         <p id="permit-alert-error" class="notice" role="alert" hidden></p>
+      </section>
+      <section class="panel form-section" aria-labelledby="permit-reminders-title">
+        <h3 id="permit-reminders-title">Permit reminders</h3>
+        <p class="muted">Get a Telegram message at 6:55 a.m. Pacific before booking opens.</p>
+        <label class="option">Release reminders <input id="permit-reminders-enabled" type="checkbox" role="switch" disabled></label>
+        <label class="option"><span>Weekend drops<span class="muted">Friday and Saturday entry dates for favorite permits.</span></span>
+          <input id="permit-reminders-weekends" type="checkbox" role="switch" disabled></label>
+        <h4>Target dates</h4>
+        <p class="muted">Pick an entry date to get a reminder for each upcoming release window.</p>
+        <div id="permit-reminder-targets" class="stack" aria-live="polite"></div>
+        <form id="permit-reminder-form" class="form-section">
+          <label>Permit<select id="permit-reminder-permit" required disabled><option value="">Select a permit</option></select></label>
+          <label>Entry date<input id="permit-reminder-date" type="date" required disabled></label>
+          <button id="permit-reminder-add" type="submit" class="secondary" disabled>Add target date</button>
+        </form>
+        <p id="permit-reminder-error" class="notice" role="alert" hidden></p>
+        <button id="permit-reminder-retry" class="secondary" type="button" hidden>Retry reminders</button>
       </section>
       <section id="permit-favorites" class="panel form-section" aria-labelledby="favorite-permits-title">
         <h3 id="favorite-permits-title">Favorite permits</h3>
@@ -718,6 +739,7 @@
   let favoriteTimer, favoriteVersion = 0, favoriteOptions = [];
   const alertSettings = {campground: {enabled: false, weeks: 12}, permit: {enabled: false, weeks: 12, group_size: 2}};
   let favoritePermits = [], exploreKind = 'campground', exploreRegion = '', explorePermits = [];
+  let permitReminders, permitRemindersLoading = false;
   let explorePermitTimer, explorePermitVersion = 0, permitPickerLoaded = false;
   let inspectedPermit, availabilityMonth, availabilityVersion = 0, permitAvailability, permitAvailabilityError;
   let permitRangeStart = '', permitRangeEnd = '', permitPickingEnd = false;
@@ -966,6 +988,7 @@
     for (const id of ['favorite-alerts', 'favorite-alert-weeks', 'favorite-permit-alerts', 'favorite-permit-weeks', 'favorite-permit-group']) {
       get(id).disabled = busy || !loaded;
     }
+    syncPermitReminderControls();
     updateFavoriteSubmit();
     syncTelegram();
   }
@@ -1905,6 +1928,79 @@
     }
   }
 
+  function syncPermitReminderControls() {
+    const unavailable = busy || !permitReminders || permitRemindersLoading;
+    get('permit-reminders-enabled').disabled = unavailable;
+    get('permit-reminders-weekends').disabled = unavailable || !permitReminders?.enabled;
+    for (const id of ['permit-reminder-permit', 'permit-reminder-date', 'permit-reminder-add']) {
+      get(id).disabled = unavailable;
+    }
+    get('permit-reminder-targets').querySelectorAll('button').forEach((control) => control.disabled = unavailable);
+  }
+
+  function renderPermitReminders() {
+    const {enabled, weekend_drops, targets, permits, min_entry_date} = permitReminders;
+    get('permit-reminders-enabled').checked = enabled;
+    get('permit-reminders-weekends').checked = weekend_drops;
+    get('permit-reminder-date').min = min_entry_date;
+    const picker = get('permit-reminder-permit');
+    const selected = picker.value;
+    picker.replaceChildren(...[{permit_id: '', name: 'Select a permit'}, ...permits].map(({permit_id, name}) => {
+      const option = element('option', name);
+      option.value = permit_id;
+      return option;
+    }));
+    if (permits.some(({permit_id}) => permit_id === selected)) picker.value = selected;
+    get('permit-reminder-targets').replaceChildren(...(targets.length ? targets.map((target) => {
+      const {permit_id, permit_name, entry_date} = target;
+      const row = element('div', undefined, 'reminder-target');
+      const details = element('div');
+      const dateLabel = dateWithYear.format(Date.parse(entry_date));
+      const remove = button('Remove', () => updatePermitReminders({action: 'remove', permit_id, entry_date}), 'secondary');
+      remove.setAttribute('aria-label', 'Remove ' + permit_name + ' reminder for ' + dateLabel);
+      details.append(element('strong', permit_name), element('p', dateLabel, 'muted'));
+      row.append(details, remove);
+      return row;
+    }) : [element('p', 'No target dates yet.', 'muted')]));
+    syncPermitReminderControls();
+  }
+
+  async function loadPermitReminders() {
+    if (permitRemindersLoading) return;
+    permitRemindersLoading = true;
+    syncPermitReminderControls();
+    notice('permit-reminder-error');
+    get('permit-reminder-retry').hidden = true;
+    try {
+      permitReminders = await api('permit_reminders');
+      renderPermitReminders();
+    } catch (error) {
+      notice('permit-reminder-error', error.message);
+      get('permit-reminder-retry').hidden = false;
+    } finally {
+      permitRemindersLoading = false;
+      syncPermitReminderControls();
+    }
+  }
+
+  async function updatePermitReminders(data) {
+    if (busy || permitRemindersLoading || !permitReminders) return;
+    setBusy(true);
+    notice('permit-reminder-error');
+    let removed = false;
+    try {
+      permitReminders = await api('permit_reminders', data);
+      if (data.action === 'add') get('permit-reminder-form').reset();
+      removed = data.action === 'remove';
+    } catch (error) {
+      notice('permit-reminder-error', error.message);
+    } finally {
+      renderPermitReminders();
+      setBusy(false);
+      if (removed) get('permit-reminder-permit').focus({preventScroll: true});
+    }
+  }
+
   function permitKey(permit) {
     return permit.division_id ? permit.permit_id + ':' + permit.division_id : permit.permit_id;
   }
@@ -1950,6 +2046,7 @@
       rememberPermits(favoritePermits);
       renderFavoritePermits();
       renderExplorePermitResults();
+      if (permitReminders) await loadPermitReminders();
       if (focusKey) get('permit-explore-results').querySelector('[data-permit-key="' + focusKey + '"]')?.focus();
       toast(data.action === 'remove' ? 'Favorite removed' : 'Permit favorited');
     } catch (error) {
@@ -1998,6 +2095,7 @@
     if (!loaded) return;
     if (!favoritePermits.length && !inspectedPermit) get('permit-explore-picker').open = true;
     if (!inspectedPermit && favoritePermits.length) inspectPermit(favoritePermits[0]);
+    if (!permitReminders) loadPermitReminders();
   }
 
   function inspectPermit(permit, scroll = false) {
@@ -2500,6 +2598,16 @@
     }
   }
   const exploreTabs = [...document.querySelectorAll('[data-explore-kind]')];
+  get('permit-reminders-enabled').addEventListener('change', (event) =>
+    updatePermitReminders({action: 'settings', enabled: event.target.checked}));
+  get('permit-reminders-weekends').addEventListener('change', (event) =>
+    updatePermitReminders({action: 'settings', weekend_drops: event.target.checked}));
+  get('permit-reminder-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    updatePermitReminders({action: 'add', permit_id: get('permit-reminder-permit').value,
+      entry_date: get('permit-reminder-date').value});
+  });
+  get('permit-reminder-retry').addEventListener('click', loadPermitReminders);
   for (const control of exploreTabs) {
     control.addEventListener('click', () => {
       exploreKind = control.dataset.exploreKind;

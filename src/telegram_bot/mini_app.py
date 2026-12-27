@@ -17,6 +17,9 @@ from urllib.request import Request, urlopen
 import recgov
 from clients.recreation_client import RecreationClient, RecreationRequestError
 from notification_history import load_notifications
+from permit_reminders import (
+    DISPLAY_NAMES, TARGET_REMINDERS, WEEKEND_DROPS, has_upcoming_release, reminder_permit_id, upcoming_targets,
+)
 from sierra_permits import fetch_permit_divisions, parse_permit_input, search_permits
 
 
@@ -376,6 +379,64 @@ def change_favorite_permit_alerts(alerts, data):
     return updated
 
 
+def permit_reminder_state(config, today):
+    options = {}
+    for favorite in config.get("favorite_permits", []):
+        permit_id = reminder_permit_id(favorite["permit_id"])
+        options[permit_id] = favorite.get("permit_name") or DISPLAY_NAMES.get(permit_id) or favorite["name"]
+    for permit_id, name in DISPLAY_NAMES.items():
+        options.setdefault(reminder_permit_id(permit_id), name)
+    return {
+        "enabled": config.get("permit_release_reminders", False),
+        "weekend_drops": config.get(WEEKEND_DROPS, True),
+        "targets": sorted(upcoming_targets(config, today), key=lambda target: target["entry_date"]),
+        "permits": [{"permit_id": permit_id, "name": name} for permit_id, name in options.items()],
+        "min_entry_date": (today + timedelta(days=1)).isoformat(),
+    }
+
+
+def change_permit_reminders(config, data, now):
+    today = now.date()
+    action = data.get("action")
+    state = permit_reminder_state(config, today)
+    targets = state["targets"]
+    updated = {**config, TARGET_REMINDERS: targets}
+    if action == "settings":
+        for field, key in (("enabled", "permit_release_reminders"), ("weekend_drops", WEEKEND_DROPS)):
+            if field in data:
+                if not isinstance(data[field], bool):
+                    raise ValueError("Reminder switches must be on or off.")
+                updated[key] = data[field]
+        return updated
+    if action not in ("add", "remove"):
+        raise ValueError("Choose settings, add, or remove.")
+
+    permit_id = reminder_permit_id(data.get("permit_id"))
+    entry_date = data.get("entry_date")
+    try:
+        entry = date.fromisoformat(entry_date)
+        if entry.isoformat() != entry_date:
+            raise ValueError()
+    except (TypeError, ValueError) as error:
+        raise ValueError("Enter a valid entry date.") from error
+    existing = [target for target in targets
+                if target["permit_id"] == permit_id and target["entry_date"] == entry_date]
+    if action == "remove":
+        updated[TARGET_REMINDERS] = [target for target in targets if target not in existing]
+        return updated
+
+    names = {permit["permit_id"]: permit["name"] for permit in state["permits"]}
+    if permit_id not in names:
+        raise ValueError("Select a favorite or Sierra permit.")
+    if entry <= today:
+        raise ValueError("Choose a future entry date.")
+    if not has_upcoming_release(permit_id, entry, now):
+        raise ValueError("No upcoming release window for this permit and entry date. Choose another date.")
+    if not existing:
+        targets.append({"permit_id": permit_id, "permit_name": names[permit_id], "entry_date": entry_date})
+    return updated
+
+
 def check_searches(searches, name, fetch_available):
     jobs = []
     for search in searches:
@@ -624,6 +685,7 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         "favorite_alerts": ("POST",),
         "favorite_permits": ("POST",),
         "favorite_permit_alerts": ("POST",),
+        "permit_reminders": ("GET", "POST"),
         "searches": ("GET", "POST"),
         "update": ("POST",),
         "toggle": ("POST",),
@@ -748,6 +810,18 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
         })
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
+    if action == "permit_reminders":
+        now = recgov.now()
+        if method == "POST":
+            try:
+                updated = change_permit_reminders(config, data, now)
+            except ValueError as error:
+                return json_response(400, {"error": str(error)})
+            if updated != config and not save_config_fn(bucket_name, user_id, updated):
+                return json_response(500, {"error": "Couldn't save your permit reminders."})
+            config = updated
+        return json_response(200, permit_reminder_state(config, now.date()))
+
     searches = config.get("searches", [])
     alerts = {**CAMP_ALERT_DEFAULTS, **config.get("favorite_weekend_alerts", {})}
     permit_alerts = {**PERMIT_ALERT_DEFAULTS, **config.get("favorite_permit_weekend_alerts", {})}

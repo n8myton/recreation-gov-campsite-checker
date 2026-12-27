@@ -601,6 +601,88 @@ def test_search_lifecycle(app, valid_search):
     assert storage["searches"] == []
 
 
+def test_permit_reminder_settings_and_target_lifecycle(app):
+    request, _, save, _, storage = app
+    storage["favorite_permits"] = [
+        {"id": "876543:52", "permit_id": "876543", "division_id": "52",
+         "name": "Favorite trailhead", "permit_name": "Favorite Wilderness"},
+    ]
+    state = json.loads(request(action="permit_reminders")["body"])
+    assert state["enabled"] is False
+    assert state["weekend_drops"] is True
+    assert state["targets"] == []
+    assert state["min_entry_date"] == "2026-01-02"
+    names = {permit["permit_id"]: permit["name"] for permit in state["permits"]}
+    assert names["876543"] == "Favorite Wilderness"
+    assert names["445859"] == "Yosemite National Park Wilderness Permits"
+    assert "233260" not in names and names["445860"] == "Mt. Whitney"
+    save.assert_not_called()
+
+    def change(**data):
+        response = request("POST", "permit_reminders", data)
+        assert response["statusCode"] == 200, response
+        return json.loads(response["body"])
+
+    assert change(action="settings", enabled=True)["enabled"] is True
+    assert change(action="settings", weekend_drops=False)["weekend_drops"] is False
+    assert storage["permit_release_reminders"] is True
+    assert storage["permit_reminder_weekend_drops"] is False
+    storage["permit_target_reminders"] = [{"permit_id": "445859", "entry_date": "2025-12-31"}]
+    add = {"action": "add", "permit_id": "876543", "entry_date": "2026-07-17"}
+    target = {"permit_id": "876543", "entry_date": "2026-07-17", "permit_name": "Favorite Wilderness"}
+    assert change(**add)["targets"] == [target]
+    assert storage["permit_target_reminders"] == [target]
+    assert change(**add)["targets"] == [target]
+    storage["favorite_permits"] = []
+    assert change(**{**add, "action": "remove"})["targets"] == []
+    assert storage["permit_target_reminders"] == []
+
+
+@pytest.mark.parametrize("data", [
+    {"action": "settings", "enabled": "on"},
+    {"action": "settings", "weekend_drops": 1},
+    {"action": "add", "permit_id": "445859", "entry_date": "2026-01-01"},
+    {"action": "add", "permit_id": "445859", "entry_date": "2026-2-30"},
+    {"action": "add", "permit_id": "123456", "entry_date": "2026-07-17"},
+    {"action": "remove", "permit_id": "445859"},
+    {"action": "unknown"},
+])
+def test_permit_reminders_reject_invalid_updates(app, data):
+    request, _, save, *_ = app
+    assert request("POST", "permit_reminders", data)["statusCode"] == 400
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize(("today", "hour", "permit_id", "entry", "expected"), [
+    (date(2026, 1, 1), 12, "445859", "2026-01-04", 400),
+    (date(2026, 1, 1), 12, "445859", "2026-01-08", 400),
+    (date(2026, 1, 1), 6, "445859", "2026-01-08", 200),
+    (date(2026, 6, 25), 12, "233262", "2026-07-15", 200),
+    (date(2026, 6, 25), 12, "445856", "2026-06-27", 400),
+    (date(2026, 1, 1), 12, "233262", "2026-04-30", 400),
+    (date(2026, 2, 28), 12, "445857", "2026-08-31", 200),
+    (date(2026, 3, 1), 12, "445857", "2026-08-31", 400),
+    (date(2026, 4, 23), 12, "445860", "2026-07-15", 400),
+    (date(2026, 4, 21), 12, "445860", "2026-07-15", 200),
+])
+def test_target_date_requires_upcoming_release(app, monkeypatch, today, hour, permit_id, entry, expected):
+    request, _, save, _, storage = app
+    now = datetime(today.year, today.month, today.day, hour, tzinfo=mini_app.recgov.PACIFIC)
+    monkeypatch.setattr(mini_app.recgov, "now", lambda: now)
+
+    response = request("POST", "permit_reminders", {"action": "add", "permit_id": permit_id, "entry_date": entry})
+
+    assert response["statusCode"] == expected
+    if expected == 400:
+        assert json.loads(response["body"])["error"] == (
+            "No upcoming release window for this permit and entry date. Choose another date."
+        )
+        save.assert_not_called()
+    else:
+        assert storage["permit_target_reminders"][0]["entry_date"] == entry
+        save.assert_called_once()
+
+
 def test_searches_includes_archived_searches(app):
     request, _, _, _, storage = app
     archived = {"name": "Past trip", "enabled": False, "archived_at": "2025-05-10T00:00:00"}
@@ -1195,6 +1277,7 @@ def test_invalid_create_requests(app, valid_search, key, value):
     ("GET", "permits"), ("GET", "permit_divisions"),
     ("POST", "update"), ("GET", "permit_availability"),
     ("POST", "favorite_permits"), ("POST", "favorite_permit_alerts"),
+    ("GET", "permit_reminders"), ("POST", "permit_reminders"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app
