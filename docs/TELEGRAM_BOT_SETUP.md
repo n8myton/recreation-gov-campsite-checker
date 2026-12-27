@@ -138,15 +138,19 @@ If you get responses, congratulations! Your bot is working. 🎉
 
 ## Permit release reminders
 
-In a private chat, use `/reminders on` to opt in, `/reminders off` to opt out, or
-`/reminders` to see your status. The bot uses the favorite permits saved in
-the Search Manager. Release reminders and favorite permit weekend
-availability alerts are independent settings.
+In the Search Manager, open Explore → Permits → Permit reminders to opt in,
+change weekend drops, or add and remove target entry dates. You can also use
+`/reminders on` and `/reminders off` in a private chat. Release reminders
+and favorite permit weekend availability alerts are independent settings.
 
 At 6:55 a.m. Pacific, the bot sends one message per matching permit with the
 entry dates and a Recreation.gov registration link for the 7:00 a.m. release.
 Watched searches must be enabled and include the entry date, with Friday and
-Saturday respected for weekend-only searches. Favorites have no date filter.
+Saturday respected for weekend-only searches. Weekend drops are on by default
+after opting in and only apply to favorite permits with Friday or Saturday
+entry dates. A target date can be any weekday and is matched against each
+upcoming release for that specific permit and entry date. Past targets are
+removed automatically.
 For six-month windows, the bot matches dates newly inside the rolling horizon
 since yesterday, using calendar months clamped to the last valid day.
 

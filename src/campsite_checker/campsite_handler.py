@@ -16,7 +16,7 @@ from html import escape
 import re
 
 import recgov
-from permit_reminders import send_reminders
+from permit_reminders import TARGET_REMINDERS, send_reminders, upcoming_targets
 
 LOG = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def get_all_user_configs(bucket_name, *, reminders_only=False):
                 config = load_user_config(bucket_name, user_id)
                 if not config:
                     continue
-                include = config.get("permit_release_reminders") if reminders_only else (
+                include = (config.get("permit_release_reminders") or config.get(TARGET_REMINDERS)) if reminders_only else (
                     config.get("searches") or build_favorite_weekend_search(config)
                     or build_favorite_permit_weekend_searches(config)
                 )
@@ -899,8 +899,6 @@ def check_permit_release_reminders(bucket_name):
     if (now.hour, now.minute) != (6, 55):
         return 0
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    if not bot_token:
-        return 0
 
     def notify(user_id, text):
         return send_telegram_notification(bot_token, user_id, text, parse_mode=None)
@@ -908,12 +906,21 @@ def check_permit_release_reminders(bucket_name):
     configs = get_all_user_configs(bucket_name, reminders_only=True)
     if not configs:
         return 0
-    s3 = boto3.client("s3")
+    s3 = boto3.client("s3") if bot_token else None
     sent = 0
+    today = now.date()
     for config in configs:
         user_id = config["_user_id"]
         try:
-            sent += send_reminders(s3, bucket_name, user_id, config, now.date(), notify)
+            if upcoming_targets(config, today) != config.get(TARGET_REMINDERS, []):
+                latest = load_user_config(bucket_name, user_id)
+                if latest is not None:
+                    config = latest
+                    targets = upcoming_targets(latest, today)
+                    if targets != latest.get(TARGET_REMINDERS, []):
+                        save_user_config(bucket_name, user_id, {**latest, TARGET_REMINDERS: targets})
+            if s3 is not None and config.get("permit_release_reminders"):
+                sent += send_reminders(s3, bucket_name, user_id, config, today, notify)
         except Exception as error:
             LOG.error("Permit release reminder check failed for user %s: %s", user_id, type(error).__name__)
     return sent

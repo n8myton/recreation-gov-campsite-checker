@@ -14,6 +14,17 @@ HOOVER = "445856"
 SEQUOIA_KINGS_CANYON = "445857"
 INYO = "233262"
 DISPLAY_NAMES = {**PERMIT_NAMES, YOSEMITE: "Yosemite National Park Wilderness Permits", WHITNEY: "Mt. Whitney"}
+WEEKEND_DROPS = "permit_reminder_weekend_drops"
+TARGET_REMINDERS = "permit_target_reminders"
+
+
+def reminder_permit_id(value):
+    permit_id = parse_permit_input(value)
+    return WHITNEY if permit_id == "233260" else permit_id
+
+
+def upcoming_targets(config, today):
+    return [target for target in config.get(TARGET_REMINDERS, []) if target["entry_date"] >= today.isoformat()]
 
 
 def _six_month_horizon(day):
@@ -50,14 +61,18 @@ def matching_releases(config, day):
     releases = {}
 
     def add(permit_ids, matches):
-        for permit_id in filter(None, map(parse_permit_input, permit_ids)):
-            permit_id = WHITNEY if permit_id == "233260" else permit_id
+        for permit_id in filter(None, map(reminder_permit_id, permit_ids)):
             for window, dates in _release_windows(permit_id, day, rolling).items():
                 matched = {entry for entry in dates if matches(entry)}
                 if matched:
                     releases.setdefault(permit_id, {}).setdefault(window, set()).update(matched)
 
-    add((favorite["permit_id"] for favorite in config.get("favorite_permits", [])), lambda entry: True)
+    if config.get(WEEKEND_DROPS, True):
+        add((favorite["permit_id"] for favorite in config.get("favorite_permits", [])),
+            lambda entry: entry.weekday() in (4, 5))
+    for target in upcoming_targets(config, day):
+        target_date = date.fromisoformat(target["entry_date"])
+        add([target["permit_id"]], lambda entry: entry == target_date)
     for search in config.get("searches", []):
         if search.get("search_type") != "permit" or not search.get("enabled", True):
             continue

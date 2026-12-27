@@ -89,7 +89,7 @@ def test_matches_inclusive_dates_enabled_permits_and_favorites_only():
     assert permit_reminders.matching_releases(config, date(2026, 7, 1)) == {
         "233262": {"2-week walk-up": {date(2026, 7, 15)}},
         "16": {"6-month rolling": {date(2027, 1, 1)}},
-        "445857": {"6-month rolling": rolling},
+        "445857": {"6-month rolling": {date(2027, 1, 1)}},
         "14": {"2-week walk-up": {date(2026, 7, 15)}},
     }
 
@@ -129,8 +129,61 @@ def test_six_month_horizon_can_stall_or_advance_multiple_dates():
     assert permit_reminders.matching_releases(config, date(2026, 8, 29)) == {
         "233262": {"2-week walk-up": {date(2026, 9, 12)}},
     }
+    config["searches"] = [{
+        "search_type": "permit", "permits": ["233262"], "start_date": "2026-08-29", "end_date": "2026-09-01",
+    }]
     assert permit_reminders.matching_releases(config, date(2026, 3, 1))["233262"]["6-month rolling"] == {
         date(2026, 8, 29), date(2026, 8, 30), date(2026, 8, 31), date(2026, 9, 1),
+    }
+
+
+def test_favorite_weekend_drops_default_on_and_can_be_disabled():
+    config = {"favorite_permits": [
+        {"id": "445859", "permit_id": "445859", "name": "Yosemite"},
+    ]}
+    assert permit_reminders.matching_releases(config, date(2027, 7, 9)) == {
+        "445859": {"1-week release": {date(2027, 7, 16)}},
+    }
+    assert permit_reminders.matching_releases(config, date(2027, 7, 8)) == {}
+    config["permit_reminder_weekend_drops"] = False
+    assert permit_reminders.matching_releases(config, date(2027, 7, 9)) == {}
+
+
+def test_target_date_matches_each_release_window_even_without_weekend_drops():
+    config = {
+        "permit_reminder_weekend_drops": False,
+        "permit_target_reminders": [{"permit_id": "233262", "entry_date": "2027-07-15"}],
+        "searches": [{
+            "search_type": "permit", "permits": ["445859"], "start_date": "2027-06-04",
+            "end_date": "2027-06-04", "weekends_only": True,
+        }],
+    }
+    assert permit_reminders.matching_releases(config, date(2027, 1, 15)) == {
+        "233262": {"6-month rolling": {date(2027, 7, 15)}},
+    }
+    assert permit_reminders.matching_releases(config, date(2027, 7, 1)) == {
+        "233262": {"2-week walk-up": {date(2027, 7, 15)}},
+    }
+    assert permit_reminders.matching_releases(config, date(2027, 7, 2)) == {}
+    assert permit_reminders.matching_releases(config, date(2027, 5, 28)) == {
+        "445859": {"1-week release": {date(2027, 6, 4)}},
+    }
+
+
+def test_scheduled_check_prunes_expired_targets_when_reminders_are_off(monkeypatch):
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2027, 7, 1, 6, 55, tzinfo=recgov.PACIFIC))
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    past = {"permit_id": "233262", "entry_date": "2027-06-30"}
+    future = {"permit_id": "233262", "entry_date": "2027-07-15"}
+    config = {"permit_target_reminders": [past, future], "permit_release_reminders": False}
+    s3 = Mock()
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": "users/telegram_7.json"}]}
+    s3.get_object.side_effect = lambda **_: {"Body": BytesIO(json.dumps(config).encode())}
+    monkeypatch.setattr(campsite_handler.boto3, "client", Mock(return_value=s3))
+    assert campsite_handler.check_permit_release_reminders("test-bucket") == 0
+    s3.put_object.assert_called_once()
+    assert json.loads(s3.put_object.call_args.kwargs["Body"]) == {
+        **config, "permit_target_reminders": [future],
     }
 
 
@@ -196,7 +249,7 @@ def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     }
     assert [call.args[:2] for call in notify.call_args_list] == [("test-token", "7"), ("test-token", "8")]
     assert notify.call_args.kwargs == {"parse_mode": None}
-    text = notify.call_args.args[2]
+    text = notify.call_args_list[0].args[2]
     assert "6-month rolling: 2026-10-31, 2026-11-01" in text
     assert "2-week walk-up: 2026-05-15" in text
     assert "https://www.recreation.gov/permits/233262/registration" in text
