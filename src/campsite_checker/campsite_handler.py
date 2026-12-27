@@ -89,7 +89,7 @@ def get_all_user_configs(bucket_name):
             if obj['Key'].endswith('.json'):
                 user_id = obj['Key'].replace('users/telegram_', '').replace('.json', '')
                 config = load_user_config(bucket_name, user_id)
-                if config and config.get("searches"):
+                if config and (config.get("searches") or build_favorite_weekend_search(config)):
                     # Add metadata for notification routing
                     config['_user_id'] = user_id
                     user_configs.append(config)
@@ -222,6 +222,8 @@ def should_notify_availability_change(result, last_state):
     }
     if has_mixed_plans:
         current_state['has_mixed_site_plans'] = True
+    if 'favorite_weekends' in result:
+        current_state['favorite_weekends'] = result['favorite_weekends']
     
     # If no previous state, notify if we have availability
     if not last_state:
@@ -232,6 +234,10 @@ def should_notify_availability_change(result, last_state):
     
     previous_has_sites = last_state.get('has_sites', False)
     previous_count = last_state.get('site_count', 0)
+    if 'favorite_weekends' in current_state:
+        if set(current_state['favorite_weekends']) - set(last_state.get('favorite_weekends', [])):
+            return True, "new_favorite_weekend", current_state
+        return False, "availability_unchanged", current_state
     
     # Case 1: New availability (none → some)
     if current_has_sites and not previous_has_sites:
@@ -293,7 +299,26 @@ def archive_expired_searches(user_config, reference_date=None):
     user_config.setdefault('archived_searches', []).extend(expired_searches)
     return expired_searches
 
-def process_search(search_config):
+def build_favorite_weekend_search(user_config, reference_date=None):
+    alerts = user_config.get("favorite_weekend_alerts", {})
+    favorites = user_config.get("favorites", [])
+    if not alerts.get("enabled") or not favorites:
+        return None
+    start = reference_date or date.today()
+    end = start + timedelta(weeks=alerts.get("weeks", 12))
+    return {
+        "name": "Favorite campgrounds (Fri–Sat)",
+        "parks": [park["id"] for park in favorites],
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "nights": 2,
+        "weekends_only": True,
+        "allow_mixed_sites": False,
+        "last_availability_state": alerts.get("last_availability_state"),
+    }
+
+
+def process_search(search_config, *, favorite_weekends=False):
     """Process a single search configuration"""
     if not search_config.get('enabled', True):
         return None
@@ -333,7 +358,7 @@ def process_search(search_config):
             gen_campsite_info=True
         )
         
-        return {
+        result = {
             'search_name': search_name,
             'camping_output': camping_output,
             'has_availabilities': has_availabilities,
@@ -341,6 +366,14 @@ def process_search(search_config):
             'date_range': f"{search_config['start_date']} to {search_config['end_date']}",
             'priority': search_config.get('priority', 'normal')
         }
+        if favorite_weekends:
+            result['favorite_weekends'] = sorted({
+                f"{park_id}:{stay['start']}"
+                for park_id, (_, _, dates_by_site, *_) in info_by_park_id.items()
+                for stays in dates_by_site.values()
+                for stay in stays
+            })
+        return result
         
     except Exception as e:
         return {
@@ -402,7 +435,8 @@ def notify_user(result, user_config, search_config):
     
     if not last_state or any(
         new_state.get(key, default) != last_state.get(key, default)
-        for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False))
+        for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False),
+                             ('favorite_weekends', []))
     ):
         search_config['last_availability_state'] = new_state
         LOG.debug("Updated availability state for '%s': %s", search_name, reason)
@@ -431,6 +465,8 @@ def notify_user(result, user_config, search_config):
             message = f"🎉 NEW: First availability found!\n\n{message}"
         elif reason == "new_availability":
             message = f"🎉 NEW: Availability just appeared!\n\n{message}"
+        elif reason == "new_favorite_weekend":
+            message = f"🎉 NEW: A Friday + Saturday stay just opened!\n\n{message}"
         elif reason == "significant_increase":
             site_count = new_state.get('site_count', 0)
             if is_permit:
@@ -849,7 +885,19 @@ def campsite_checker_handler(event, context):
                     if last_state != new_state:
                         updated_states[search_config.get('name')] = new_state
 
-            if updated_states or has_expired_searches:
+            weekend_search = build_favorite_weekend_search(user_config)
+            weekend_state_changed = False
+            if weekend_search:
+                total_searches += 1
+                result = process_search(weekend_search, favorite_weekends=True)
+                if result:
+                    result['user_id'] = user_id
+                    results.append(result)
+                    last_state = weekend_search.get('last_availability_state')
+                    notifications_sent += notify_user(result, user_config, weekend_search)
+                    weekend_state_changed = last_state != weekend_search.get('last_availability_state')
+
+            if updated_states or has_expired_searches or weekend_state_changed:
                 latest_config = load_user_config(bucket_name, user_id)
                 if latest_config is None:
                     continue
@@ -858,7 +906,18 @@ def campsite_checker_handler(event, context):
                     name = search.get('name')
                     if name in updated_states:
                         search['last_availability_state'] = updated_states[name]
-                if not (updated_states or archived) or not save_user_config(bucket_name, user_id, latest_config):
+                if weekend_state_changed and (
+                    latest_config.get('favorite_weekend_alerts') == user_config.get('favorite_weekend_alerts')
+                    and latest_config.get('favorites') == user_config.get('favorites')
+                ):
+                    latest_config['favorite_weekend_alerts']['last_availability_state'] = (
+                        weekend_search['last_availability_state']
+                    )
+                else:
+                    weekend_state_changed = False
+                if not (updated_states or archived or weekend_state_changed) or not save_user_config(
+                    bucket_name, user_id, latest_config
+                ):
                     continue
                 if archived:
                     archived_count += len(archived)

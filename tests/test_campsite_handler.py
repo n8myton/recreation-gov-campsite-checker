@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
@@ -127,3 +128,72 @@ def test_search_api_failure_does_not_report_availability(search, monkeypatch):
     monkeypatch.setattr(camping, "get_park_information", Mock(side_effect=RuntimeError("offline")))
     result = handler.process_search(search)
     assert result == {"search_name": "Weekend", "has_availabilities": False, "error": "offline"}
+
+
+@pytest.mark.parametrize("alerts,favorites", [
+    ({}, [{"id": "42"}]),
+    ({"enabled": False, "weeks": 4}, [{"id": "42"}]),
+    ({"enabled": True, "weeks": 4}, []),
+])
+def test_favorite_weekends_skipped(alerts, favorites, monkeypatch):
+    config = {"searches": [], "favorites": favorites, "favorite_weekend_alerts": alerts}
+    assert handler.build_favorite_weekend_search(config) is None
+    monkeypatch.setenv("CONFIG_BUCKET", "bucket")
+    monkeypatch.setattr(handler, "get_all_user_configs", Mock(return_value=[config]))
+    process = Mock()
+    monkeypatch.setattr(handler, "process_search", process)
+    response = handler.campsite_checker_handler({}, None)
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["total_searches"] == 0
+    process.assert_not_called()
+
+
+def test_scheduled_favorite_weekends_persist_and_notify_for_new_combos(search, monkeypatch):
+    config = {
+        "searches": [], "favorites": [{"id": "42"}],
+        "favorite_weekend_alerts": {"enabled": True, "weeks": 12},
+    }
+    build_search = handler.build_favorite_weekend_search
+    reference = date(2026, 7, 2)
+    assert build_search(config, reference) == {
+        "name": "Favorite campgrounds (Fri–Sat)", "parks": ["42"],
+        "start_date": "2026-07-02", "end_date": "2026-09-24", "nights": 2,
+        "weekends_only": True, "allow_mixed_sites": False, "last_availability_state": None,
+    }
+    monkeypatch.setattr(handler, "build_favorite_weekend_search", lambda user: build_search(user, reference))
+    monkeypatch.setenv("CONFIG_BUCKET", "bucket")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    key = "users/telegram_123.json"
+    s3 = Mock()
+    s3.list_objects_v2.return_value = {"Contents": [{"Key": key}]}
+    s3.get_object.side_effect = lambda **_: {"Body": BytesIO(json.dumps(config).encode())}
+    s3.put_object.side_effect = lambda **kwargs: config.update(json.loads(kwargs["Body"]))
+    monkeypatch.setattr(handler.boto3, "client", Mock(return_value=s3))
+    send = Mock(return_value={"ok": True})
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+
+    def check(expected_alerts):
+        response = handler.campsite_checker_handler({}, None)
+        assert response["statusCode"] == 200
+        summary = json.loads(response["body"])
+        assert summary["total_searches"] == 1
+        assert summary["notifications_sent"] == expected_alerts
+        return config["favorite_weekend_alerts"]["last_availability_state"]
+
+    # The fixture has Friday and Saturday open at different sites, which must not count.
+    assert not check(0)["has_sites"]
+    campground = camping.get_park_information
+    campground.return_value = {"1": ["2026-07-03T00:00:00Z", "2026-07-04T00:00:00Z"]}
+    state = check(1)
+    assert state["favorite_weekends"] == ["42:2026-07-03"]
+    assert state["site_count"] == 1
+    assert "Favorite campgrounds (Fri–Sat)" in send.call_args.args[2]
+    assert check(0) == state
+    assert s3.put_object.call_count == 2
+    campground.return_value = {"1": ["2026-07-10T00:00:00Z", "2026-07-11T00:00:00Z"]}
+    assert check(1)["favorite_weekends"] == ["42:2026-07-10"]
+    assert send.call_count == 2
+    assert s3.put_object.call_count == 3
+    campground.side_effect = RuntimeError("429: Too Many Requests")
+    assert check(0)["favorite_weekends"] == ["42:2026-07-10"]
+    assert s3.put_object.call_count == 3
