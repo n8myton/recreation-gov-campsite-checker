@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", "campsite_checker"))
 
 from mini_app import campground_id, fetch_campground_availability, handle_mini_app_request, new_search
+from sierra_permits import fetch_permit_divisions, search_permits
 
 
 DEMO_PARKS = [
@@ -61,6 +62,17 @@ def demo_availability(*args, **kwargs):
     return fetch_campground_availability(*args, **kwargs, fetch_month=demo_availability_month)
 
 
+def demo_permit_divisions(permit_id):
+    def offline(*_):
+        raise OSError("Demo mode is offline.")
+
+    return fetch_permit_divisions(permit_id, fetch_json_fn=offline)
+
+
+def demo_permits(query, *, region=""):
+    return search_permits(query, region=region, fetch_permit_content=demo_permit_divisions)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
@@ -90,12 +102,13 @@ def main():
             config["searches"].append({**search, "enabled": enabled})
         config["searches"].append(new_search({
             "search_type": "permit",
-            "permit_id": "233262",
-            "division_ids": ["17", "19"],
+            "permit_id": "445856",
+            "division_ids": ["8562"],
             "group_size": 3,
+            "weekends_only": True,
             "start_date": (today + timedelta(days=21)).isoformat(),
-            "end_date": (today + timedelta(days=25)).isoformat(),
-        }, "Yosemite Wilderness"))
+            "end_date": (today + timedelta(days=27)).isoformat(),
+        }, "Incredible Hulk · Little Slide Canyon"))
         config["archived_searches"].append({
             **config["searches"][0],
             "name": "Upper Pines · Previous trip",
@@ -127,7 +140,8 @@ def main():
                 "headers": headers,
                 "body": self.rfile.read(int(self.headers.get("Content-Length", 0))),
             }, token, "local", lambda *_: config, save_config, **(
-                {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds}
+                {"fetch_available": demo_availability, "find_campgrounds": demo_campgrounds,
+                 "find_permits": demo_permits, "find_permit_divisions": demo_permit_divisions}
                 if args.demo else {}
             ))
             self.send_response(response["statusCode"])

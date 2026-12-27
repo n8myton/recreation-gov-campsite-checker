@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import io
 import json
+import shutil
+import subprocess
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -10,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 
 import mini_app
+import sierra_permits
 import telegram_handler
 
 
@@ -41,7 +44,8 @@ def app():
         "days": [], "sites": [], "total_open_sites": 0,
     })
 
-    def request(method="GET", action=None, body=None, *, auth=True, query=None, path=None, v2=False, **extra):
+    def request(method="GET", action=None, body=None, *, auth=True, query=None, path=None, v2=False,
+                endpoint_options=None, **extra):
         event = {
             "queryStringParameters": {**(query or {}), **({"api": action} if action is not None else {})},
             "headers": {"x-TELEGRAM-init-DATA": signed_data() if auth is True else auth or ""},
@@ -53,7 +57,7 @@ def app():
         else:
             event.update(httpMethod=method, path=path or "/prod")
         return mini_app.handle_mini_app_request(event, TOKEN, "bucket", load, save, check,
-                                               fetch_available=fetch_available)
+                                               fetch_available=fetch_available, **(endpoint_options or {}))
 
     request.fetch_available = fetch_available
     return request, load, save, check, storage
@@ -115,6 +119,90 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert request("GET", "delete")["statusCode"] == 405
 
 
+def test_explore_filters_cached_nights_and_sites_without_refetching(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the inline Explore script.")
+    request, *_ = app
+    html = request()["body"]
+    radar = html[html.index("  function radarRange("):html.index("  function renderCombined(")]
+    handlers = html[html.index("  get('radar-weekends').addEventListener"):
+                    html.index("  for (const control of document.querySelectorAll('[data-radar-view]'))")]
+    script = """
+      const assert = require('node:assert/strict');
+      const day = 86400000, today = () => '2027-01-01';
+      const iso = (time) => new Date(time).toISOString().slice(0, 10);
+      const favorites = [{id: '1'}], calls = [];
+      let radarData, radarVersion = 0, radarDate = '', radarView = 'combined', loaded = true, weeks = 4;
+      let display, simulateError = false;
+      const checkbox = {checked: false, addEventListener: (_type, handle) => checkbox.change = handle};
+      const horizonClicks = new Map();
+      const horizons = [2, 6].map((n) => ({
+        dataset: {weeks: String(n)}, setAttribute() {}, addEventListener: (_type, handle) => horizonClicks.set(n, handle),
+      }));
+      const document = {querySelectorAll: () => horizons};
+      const radar = {replaceChildren() {}, append() {}};
+      const get = (id) => id === 'radar-weekends' ? checkbox : radar;
+      const element = () => ({append() {}});
+      const button = () => ({});
+      const days = ['2027-01-01', '2027-01-02', '2027-01-03', '2027-01-18']
+        .map((date) => ({date, open_count: 1}));
+      const sites = [
+        {site_id: '1', available_dates: days.slice(0, 3).map(({date}) => date)},
+        {site_id: '2', available_dates: ['2027-01-18']},
+      ];
+      async function api(action, _data, query) {
+        assert.equal(action, 'availability');
+        assert.equal(query.weekends_only, 'false');
+        assert.equal(query.include_all_sites, 'true');
+        calls.push(query);
+        if (simulateError) throw new Error('offline');
+        return {days, sites};
+      }
+      const renderCombined = (_radar, range, jobs) => { display = {range, jobs}; };
+    """ + radar + handlers + """
+      async function check() {
+        await refreshRadar();
+        assert.equal(calls.length, 1);
+        assert.equal(display.jobs[0].result.total_open_sites, 2);
+        checkbox.checked = true;
+        checkbox.change();
+        assert.equal(calls.length, 1);
+        const weekend = display.jobs[0].result;
+        assert.deepEqual(weekend.days.map(({date}) => date), ['2027-01-01', '2027-01-02']);
+        assert.equal(weekend.total_open_sites, 1);
+        assert.deepEqual(weekend.sites[0].stretches, [{start: '2027-01-01', end: '2027-01-03'}]);
+        checkbox.checked = false;
+        checkbox.change();
+        assert.equal(display.jobs[0].result.total_open_sites, 2);
+        horizonClicks.get(2)();
+        assert.equal(calls.length, 1);
+        assert.equal(display.range.end_date, '2027-01-15');
+        assert.equal(display.jobs[0].result.total_open_sites, 1);
+        horizonClicks.get(6)();
+        assert.equal(calls.length, 2);
+        await new Promise(setImmediate);
+        favorites[0] = {id: '2'};
+        simulateError = true;
+        await refreshRadar();
+        assert.equal(calls.length, 3);
+        assert.equal(display.jobs[0].error, 'offline');
+        checkbox.change();
+        assert.equal(calls.length, 3);
+        simulateError = false;
+        await refreshRadar(true);
+        assert.equal(calls.length, 4);
+        favorites.pop();
+        await refreshRadar();
+        assert.equal(calls.length, 4);
+        assert.deepEqual(radarData.jobs, []);
+      }
+      check().catch((error) => { console.error(error); process.exitCode = 1; });
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_campground_lookup_filters_and_formats_results(app, monkeypatch):
     request, *_ = app
     rows = [
@@ -153,6 +241,97 @@ def test_direct_campground_match(monkeypatch, query):
     assert [row["name"] for row in mini_app.search_campgrounds(query, limit=1)] == ["Upper Pines"]
     upstream.side_effect = OSError
     assert [row["id"] for row in mini_app.search_campgrounds(query, limit=1)] == ["232447"]
+
+
+@pytest.mark.parametrize(("query", "permit_id", "division_id"), [
+    ("Mount Whitney", "233262", "512"), ("Fishhook Arete", "233262", "512"),
+    ("Positive Vibrations", "445856", "8562"), ("Mosquito Flat", "233262", "451"),
+    ("Bubbs Creek", "445857", "44585704"), ("Humboldt Toiyabe", "445856", "8562"),
+    ("https://www.recreation.gov/permits/233260/registration", "233260", "166"),
+])
+def test_permit_lookup_matches_objectives_routes_and_permits(app, query, permit_id, division_id):
+    request, load, *_ = app
+    response = request(path="/prod/api/permits", query={"q": query}, v2=True)
+    assert response["statusCode"] == 200
+    assert any((permit["permit_id"], permit["division_id"]) == (permit_id, division_id)
+               for permit in json.loads(response["body"])["results"])
+    load.assert_not_called()
+
+
+def test_permit_region_filters_overlapping_objectives_and_empty_results(app):
+    request, *_ = app
+    for region, expected in [(sierra_permits.EAST, ["233262"]), (sierra_permits.WEST, ["445857"]),
+                             ("", ["233262", "445857"])]:
+        result = request(action="permits", query={"q": "Charlotte Dome", "region": region})
+        rows = json.loads(result["body"])["results"]
+        assert [row["permit_id"] for row in rows] == expected
+        if region:
+            assert all(row["region"] == region for row in rows)
+    for query in [{"q": "nothing matches"}, {"q": "233262", "region": sierra_permits.WEST}]:
+        assert json.loads(request(action="permits", query=query)["body"]) == {"results": []}
+    assert len(sierra_permits.search_permits(limit=2)) == 2
+
+
+def test_permit_lookup_accepts_uncatalogued_ids(app):
+    request, *_ = app
+    lookup_content = Mock(return_value={"permit_name": "Another wilderness"})
+    result = sierra_permits.search_permits("123456", fetch_permit_content=lookup_content)
+    find_permits = Mock(return_value=result)
+    response = request(action="permits", query={"q": "123456"}, endpoint_options={"find_permits": find_permits})
+    lookup_content.assert_called_once_with("123456")
+    find_permits.assert_called_once_with("123456", region="")
+    assert json.loads(response["body"]) == {"results": [
+        {"name": "Another wilderness", "permit_id": "123456", "permit_name": "Another wilderness"},
+    ]}
+
+
+def test_permit_divisions_reuses_shared_metadata_cache(app, monkeypatch):
+    request, load, *_ = app
+    cache = {}
+    monkeypatch.setattr(sierra_permits.recgov, "_read", cache.get)
+    monkeypatch.setattr(sierra_permits.recgov, "_write", cache.__setitem__)
+    fetch_json = Mock(return_value={"payload": {
+        "name": "Mt. Whitney",
+        "divisions": {"166": {"name": "Mt. Whitney Trail (Overnight)"}, "406": {}, "789": {"name": " Trail "}},
+    }})
+
+    def find(permit_id):
+        return sierra_permits.fetch_permit_divisions(permit_id, fetch_json_fn=fetch_json)
+
+    for permit_id in ("https://www.recreation.gov/permits/233260", "233260"):
+        response = request(path="/prod/api/permit_divisions", query={"permit_id": permit_id},
+                           endpoint_options={"find_permit_divisions": find})
+        assert response["statusCode"] == 200
+        assert json.loads(response["body"]) == {
+            "permit_id": "233260", "permit_name": "Mt. Whitney", "divisions": [
+                {"id": "166", "name": "Mt. Whitney Trail (Overnight)"}, {"id": "406", "name": "406"},
+                {"id": "789", "name": "Trail"},
+            ],
+        }
+    assert fetch_json.call_count == 1
+    assert fetch_json.call_args.args[0].full_url == "https://www.recreation.gov/api/permitcontent/233260"
+    assert list(cache) == ["metadata/permit-233260.json"]
+    load.assert_not_called()
+
+
+def test_permit_endpoint_validation_and_fallback(app, monkeypatch):
+    request, *_ = app
+    unavailable = Mock(side_effect=OSError("offline"))
+    monkeypatch.setattr(mini_app, "fetch_json", unavailable)
+    response = request(action="permit_divisions", query={"permit_id": "445856"})
+    assert response["statusCode"] == 200
+    assert json.loads(response["body"])["divisions"] == [
+        {"id": "8562", "name": "Little Slide Canyon"}, {"id": "8561", "name": "Robinson Creek"},
+    ]
+    assert request(action="permit_divisions", query={"permit_id": "123456"})["statusCode"] == 502
+    assert request(action="permit_divisions")["statusCode"] == 400
+    assert request(action="permit_divisions", query={"permit_id": "not a permit"})["statusCode"] == 400
+    for action in ("permits", "permit_divisions"):
+        response = request("POST", action)
+        assert response["statusCode"] == 405
+        assert response["headers"]["Allow"] == "GET"
+    assert request(action="permits", query={"q": "123456"})["statusCode"] == 502
+    assert unavailable.call_count == 3
 
 
 def test_search_lifecycle(app, valid_search):
@@ -358,11 +537,71 @@ def test_create_and_list_permit_search(app, valid_search, permit_id, options):
     assert json.loads(request(action="searches")["body"])["searches"] == [search]
 
 
+@pytest.mark.parametrize("weekends_only", [True, False])
+def test_permit_search_preserves_explicit_weekends_only(app, valid_search, weekends_only):
+    request, *_ = app
+    start = date.fromisoformat(valid_search["start_date"])
+    friday = (start + timedelta(days=(4 - start.weekday()) % 7)).isoformat()
+    valid_search.update(start_date=friday, end_date=friday)
+    response = request("POST", "searches", {
+        **valid_search, "search_type": "permit", "permit_id": "233262", "weekends_only": weekends_only,
+    })
+    assert response["statusCode"] == 201
+    assert json.loads(request(action="searches")["body"])["searches"][0]["weekends_only"] is weekends_only
+
+
+@pytest.mark.parametrize("duration", [0, 4])
+def test_weekends_only_permit_search_requires_friday_or_saturday(app, valid_search, duration):
+    request, _, save, *_ = app
+    start = date.fromisoformat(valid_search["start_date"])
+    sunday = start + timedelta(days=(6 - start.weekday()) % 7)
+    payload = {
+        **valid_search, "search_type": "permit", "permit_id": "233262", "weekends_only": True,
+        "start_date": sunday.isoformat(), "end_date": (sunday + timedelta(days=duration)).isoformat(),
+    }
+    response = request("POST", "searches", payload)
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {
+        "error": "Weekends-only permit searches must include at least one Friday or Saturday.",
+    }
+    save.assert_not_called()
+    assert request("POST", "searches", {**payload, "weekends_only": False})["statusCode"] == 201
+
+
+def test_sunday_this_weekend_preset_clears_permit_weekends_only(app):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the inline date preset script.")
+    request, *_ = app
+    html = request()["body"]
+    set_preset = html[html.index("  function setPreset("):html.index("  function setKind(")]
+    script = """
+      const assert = require('node:assert/strict');
+      const day = 86400000, kind = 'permit', today = () => '2027-01-03';
+      const iso = (time) => new Date(time).toISOString().slice(0, 10);
+      const start = {}, end = {}, weekends = {checked: true}, presets = [];
+      const get = (id) => { assert.equal(id, 'permit-weekends'); return weekends; };
+      const monthAt = () => 0, dateSummary = () => {}, nightSummary = () => {};
+      let calendarMonth, pickingEnd;
+    """ + set_preset + """
+      setPreset('next-weekend');
+      assert.equal(weekends.checked, true);
+      assert.equal(start.value, '2027-01-08');
+      setPreset('this-weekend');
+      assert.equal(start.value, '2027-01-03');
+      assert.equal(end.value, '2027-01-03');
+      assert.equal(weekends.checked, false);
+    """
+    completed = subprocess.run([node, "-"], input=script, text=True, capture_output=True, check=False)
+    assert completed.returncode == 0, completed.stderr
+
+
 @pytest.mark.parametrize("key, value", [
     ("permit_id", None), ("permit_id", "https://example.com/permits/1"), ("permit_id", True),
     ("division_ids", "10,11"), ("division_ids", ["10", 11]), ("division_ids", ["invalid"]),
     ("group_size", 0), ("group_size", True), ("group_size", 1.5), ("group_size", "2"),
     ("end_date", "2020-01-01"),
+    ("weekends_only", "true"), ("weekends_only", 1),
 ])
 def test_invalid_permit_search(app, valid_search, key, value):
     request, _, save, _, _ = app
@@ -500,6 +739,7 @@ def test_invalid_create_requests(app, valid_search, key, value):
 @pytest.mark.parametrize(("method", "action"), [
     ("GET", "campgrounds"), ("GET", "searches"), ("POST", "searches"), ("POST", "toggle"), ("POST", "delete"),
     ("POST", "toggle_mixed_sites"), ("POST", "check"),
+    ("GET", "permits"), ("GET", "permit_divisions"),
 ])
 def test_api_routes_require_signed_allowlisted_identity(app, monkeypatch, method, action):
     request, load, save, check, *_ = app
