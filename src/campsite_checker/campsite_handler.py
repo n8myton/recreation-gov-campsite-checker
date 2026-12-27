@@ -337,18 +337,27 @@ def process_search(search_config, *, favorite_weekends=False):
         
         # Check each park
         info_by_park_id = {}
+        last_park_error = None
         for park_id in parks:
-            info_by_park_id[park_id] = check_park(
-                park_id,
-                start_date,
-                end_date,
-                search_config.get('campsite_type'),
-                search_config.get('campsite_ids', ()),
-                nights=search_config.get('nights'),
-                weekends_only=search_config.get('weekends_only', False),
-                excluded_site_ids=[],
-                allow_mixed_sites=allow_mixed_sites,
-            )
+            try:
+                info_by_park_id[park_id] = check_park(
+                    park_id,
+                    start_date,
+                    end_date,
+                    search_config.get('campsite_type'),
+                    search_config.get('campsite_ids', ()),
+                    nights=search_config.get('nights'),
+                    weekends_only=search_config.get('weekends_only', False),
+                    excluded_site_ids=[],
+                    allow_mixed_sites=allow_mixed_sites,
+                )
+            except Exception as error:
+                if not favorite_weekends:
+                    raise
+                last_park_error = error
+                LOG.warning("Could not check favorite campground %s: %s", park_id, error)
+        if last_park_error is not None and not info_by_park_id:
+            raise last_park_error
         
         # Generate human-readable output
         camping_output, has_availabilities = generate_human_output(
@@ -362,7 +371,7 @@ def process_search(search_config, *, favorite_weekends=False):
             'search_name': search_name,
             'camping_output': camping_output,
             'has_availabilities': has_availabilities,
-            'parks': parks,
+            'parks': list(info_by_park_id) if favorite_weekends else parks,
             'date_range': f"{search_config['start_date']} to {search_config['end_date']}",
             'priority': search_config.get('priority', 'normal')
         }

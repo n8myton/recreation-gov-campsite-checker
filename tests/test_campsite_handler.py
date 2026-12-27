@@ -148,6 +148,38 @@ def test_favorite_weekends_skipped(alerts, favorites, monkeypatch):
     process.assert_not_called()
 
 
+@pytest.mark.parametrize("valid_favorite", [True, False])
+def test_favorite_weekend_park_failures(valid_favorite, search, monkeypatch, caplog):
+    config = {
+        "favorites": [{"id": "404"}, {"id": "42"}],
+        "favorite_weekend_alerts": {"enabled": True},
+        "_user_id": "123",
+    }
+    weekend_search = handler.build_favorite_weekend_search(config, date(2026, 7, 2))
+
+    def get_park_information(park_id, *_args, **_kwargs):
+        if park_id == "404" or not valid_favorite:
+            raise RuntimeError("404: Campground not found")
+        return {"1": ["2026-07-03T00:00:00Z", "2026-07-04T00:00:00Z"]}
+
+    monkeypatch.setattr(camping, "get_park_information", get_park_information)
+    result = handler.process_search(weekend_search, favorite_weekends=True)
+    assert "Could not check favorite campground 404: 404: Campground not found" in caplog.text
+    assert result["has_availabilities"] == valid_favorite
+    if not valid_favorite:
+        assert result["error"] == "404: Campground not found"
+        return
+    assert "error" not in result
+    assert result["favorite_weekends"] == ["42:2026-07-03"]
+    assert result["parks"] == ["42"]
+    send = Mock(return_value={"ok": True})
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(handler, "send_telegram_notification", send)
+    assert handler.notify_user(result, config, weekend_search) == 1
+    assert "campgrounds/42" in send.call_args.args[2]
+    assert "campgrounds/404" not in send.call_args.args[2]
+
+
 def test_scheduled_favorite_weekends_persist_and_notify_for_new_combos(search, monkeypatch):
     config = {
         "searches": [], "favorites": [{"id": "42"}],
