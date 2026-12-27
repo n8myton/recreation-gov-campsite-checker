@@ -145,13 +145,23 @@ to manage favorites. These are separate from campground favorites.
 
 At 6:55 a.m. Pacific, the bot sends one message per matching permit with the
 entry dates and a Recreation.gov registration link for the 7:00 a.m. release.
-For the six-month window, it matches dates newly inside the rolling horizon
-since yesterday (calendar months, clamped to the last valid day). For the
-walk-up window, it matches the date 14 days out. Watched permit searches must
-be enabled and include the entry date (with Friday/Saturday respected for
-weekend-only searches). Undated favorite permits match both windows without
-a date filter, so they can generate reminders daily. These are calendar
-reminders, not live inventory checks or guarantees of availability.
+Watched searches must be enabled and include the entry date, with Friday and
+Saturday respected for weekend-only searches. Favorites have no date filter.
+For six-month windows, the bot matches dates newly inside the rolling horizon
+since yesterday, using calendar months clamped to the last valid day.
+
+| Permit | Release reminders |
+| --- | --- |
+| [Inyo wilderness](https://www.fs.usda.gov/r05/inyo/permits/wilderness-permits) | Six months and 14 days ahead for May 1–November 1 entry dates |
+| [Hoover wilderness](https://www.recreation.gov/permits/445856) | Six months and 3 days ahead for June 15–October 15 entry dates |
+| [Yosemite wilderness](https://www.nps.gov/yose/planyourvisit/wildfaq.htm) | 7 days ahead; the advance lottery and its 9 a.m. leftovers are not part of the 7 a.m. reminder |
+| [Sequoia and Kings Canyon wilderness](https://www.nps.gov/seki/planyourvisit/wilderness_permits.htm) | Six months ahead; in-person walk-ups are not an online release |
+| [Mt. Whitney](https://www.fs.usda.gov/r05/inyo/wilderness/mount-whitney) | April 22 post-lottery release for May 1–November 1 entry dates |
+| Other permit IDs | Default calendar estimate: six months and 14 days ahead |
+
+These calendar reminders do not check live inventory, cancellations, or
+season dates that vary by year or trailhead. Confirm rules for your trip
+on the official permit page.
 
 The `campbot` Lambda uses its existing once-per-minute schedule and checks
 reminders only during the 6:55 a.m. minute in `America/Los_Angeles`, year-round.

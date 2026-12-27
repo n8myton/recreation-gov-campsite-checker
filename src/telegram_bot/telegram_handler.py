@@ -533,7 +533,7 @@ def handle_reminders_command(chat_id, message_text, bot_token, bucket_name, user
     usage = (
         "`/reminders on` or `/reminders off` for 6:55 a.m. Pacific permit release reminders.\n"
         "`/reminders favorite <permit ID or URL>` or `/reminders unfavorite <permit ID or URL>`\n"
-        "Favorites get reminders for both release windows without a date filter."
+        "Favorites get reminders for each supported release window without a date filter."
     )
     if (editing_favorite and not permit_id) or (
         not editing_favorite and (len(args) > 1 or action not in ("status", "on", "off"))

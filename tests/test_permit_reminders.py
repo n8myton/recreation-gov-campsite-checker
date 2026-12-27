@@ -75,7 +75,7 @@ def test_matches_inclusive_dates_enabled_permits_and_favorites_only():
         "searches": [
             watch,
             {**watch, "permits": ["445856"], "enabled": False},
-            {**watch, "permits": ["233260"], "weekends_only": True},
+            {**watch, "permits": ["16"], "weekends_only": True},
             {**watch, "permits": ["11"], "start_date": "2027-01-02"},
             {**watch, "permits": ["12"], "start_date": "invalid"},
             {**watch, "permits": ["13"], "search_type": "campsite"},
@@ -85,11 +85,39 @@ def test_matches_inclusive_dates_enabled_permits_and_favorites_only():
     }
     rolling = {date(2026, 12, 31), date(2027, 1, 1)}
     assert permit_reminders.matching_releases(config, date(2026, 7, 1)) == {
-        "233262": {"6-month rolling": rolling, "2-week walk-up": {date(2026, 7, 15)}},
-        "233260": {"6-month rolling": {date(2027, 1, 1)}},
-        "445857": {"6-month rolling": rolling, "2-week walk-up": {date(2026, 7, 15)}},
+        "233262": {"2-week walk-up": {date(2026, 7, 15)}},
+        "16": {"6-month rolling": {date(2027, 1, 1)}},
+        "445857": {"6-month rolling": rolling},
         "14": {"2-week walk-up": {date(2026, 7, 15)}},
     }
+
+
+@pytest.mark.parametrize(("permit_id", "morning", "entry_date", "window"), [
+    ("445859", "2027-07-08", "2027-07-15", "1-week release"),
+    ("445859", "2027-07-01", "2027-07-15", None),
+    ("445859", "2027-01-15", "2027-07-15", None),
+    ("445856", "2027-07-12", "2027-07-15", "3-day release"),
+    ("445856", "2027-07-01", "2027-07-15", None),
+    ("445856", "2027-01-15", "2027-07-15", "6-month rolling"),
+    ("445856", "2027-06-11", "2027-06-14", None),
+    ("445857", "2027-01-15", "2027-07-15", "6-month rolling"),
+    ("445857", "2027-07-01", "2027-07-15", None),
+    ("233260", "2027-04-22", "2027-07-15", "Post-lottery release"),
+    ("445860", "2027-04-22", "2027-07-15", "Post-lottery release"),
+    ("445860", "2027-01-15", "2027-07-15", None),
+    ("445860", "2027-04-22", "2027-04-30", None),
+    ("233262", "2027-07-01", "2027-07-15", "2-week walk-up"),
+    ("233262", "2027-01-15", "2027-07-15", "6-month rolling"),
+    ("233262", "2027-04-16", "2027-04-30", None),
+])
+def test_permit_specific_windows(permit_id, morning, entry_date, window):
+    config = {"searches": [{
+        "search_type": "permit", "permits": [permit_id],
+        "start_date": entry_date, "end_date": entry_date,
+    }]}
+    key = "445860" if permit_id == "233260" else permit_id
+    expected = {key: {window: {date.fromisoformat(entry_date)}}} if window else {}
+    assert permit_reminders.matching_releases(config, date.fromisoformat(morning)) == expected
 
 
 def test_six_month_horizon_can_stall_or_advance_multiple_dates():
@@ -105,16 +133,19 @@ def test_six_month_horizon_can_stall_or_advance_multiple_dates():
 def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     config = {
         "favorite_permits": ["233262"],
-        "searches": [{"search_type": "permit", "permits": [233262], "start_date": "2026-07-01",
-                      "end_date": "2026-07-01"}],
+        "searches": [{"search_type": "permit", "permits": [233262], "start_date": "2026-11-01",
+                      "end_date": "2026-11-01"}],
         "permit_release_reminders": True,
     }
     monkeypatch.setenv("CONFIG_BUCKET", "test-bucket")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
-    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 1, 1, 6, 55, tzinfo=recgov.PACIFIC))
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 5, 1, 6, 55, tzinfo=recgov.PACIFIC))
     notify = Mock(return_value={"ok": True})
     monkeypatch.setattr(campsite_handler, "send_telegram_notification", notify)
     monkeypatch.setattr(campsite_handler, "process_search", Mock(return_value=None))
+    archive = campsite_handler.archive_expired_searches
+    monkeypatch.setattr(campsite_handler, "archive_expired_searches",
+                        lambda config: archive(config, recgov.now().date()))
     configs = {
         "users/telegram_7.json": config,
         "users/telegram_8.json": {**config, "searches": []},
@@ -143,17 +174,17 @@ def test_campbot_sends_once_per_permit_per_user_and_pacific_day(monkeypatch):
     assert notifications_sent() == 2
     assert notifications_sent() == 0
     assert claimed == {
-        "users/permit-release-reminders/2026-01-01/7/233262",
-        "users/permit-release-reminders/2026-01-01/8/233262",
+        "users/permit-release-reminders/2026-05-01/7/233262",
+        "users/permit-release-reminders/2026-05-01/8/233262",
     }
     assert [call.args[:2] for call in notify.call_args_list] == [("test-token", "7"), ("test-token", "8")]
     assert notify.call_args.kwargs == {"parse_mode": None}
     text = notify.call_args.args[2]
-    assert "6-month rolling: 2026-07-01" in text
-    assert "2-week walk-up: 2026-01-15" in text
+    assert "6-month rolling: 2026-10-31, 2026-11-01" in text
+    assert "2-week walk-up: 2026-05-15" in text
     assert "https://www.recreation.gov/permits/233262/registration" in text
 
-    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 1, 2, 6, 55, tzinfo=recgov.PACIFIC))
+    monkeypatch.setattr(recgov, "now", lambda: datetime(2026, 5, 2, 6, 55, tzinfo=recgov.PACIFIC))
     assert notifications_sent() == 2
 
 
