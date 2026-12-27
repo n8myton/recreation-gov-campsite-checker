@@ -11,7 +11,7 @@ import urllib.request
 import urllib.parse
 import os
 import boto3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 import re
 
@@ -304,8 +304,9 @@ def build_favorite_weekend_search(user_config, reference_date=None):
     favorites = user_config.get("favorites", [])
     if not alerts.get("enabled") or not favorites:
         return None
-    start = reference_date or date.today()
-    end = start + timedelta(weeks=alerts.get("weeks", 12))
+    today = reference_date if reference_date is not None else datetime.now(timezone.utc).date()
+    start = today - timedelta(days=1) if reference_date is None and today.weekday() == 5 else today
+    end = today + timedelta(weeks=alerts.get("weeks", 12))
     return {
         "name": "Favorite campgrounds (Fri–Sat)",
         "parks": [park["id"] for park in favorites],

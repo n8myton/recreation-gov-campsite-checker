@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from io import BytesIO
 from unittest.mock import Mock
 
@@ -146,6 +146,25 @@ def test_favorite_weekends_skipped(alerts, favorites, monkeypatch):
     assert response["statusCode"] == 200
     assert json.loads(response["body"])["total_searches"] == 0
     process.assert_not_called()
+
+
+@pytest.mark.parametrize("day,start,end", [
+    (3, "2026-07-03", "2026-07-10"),
+    (4, "2026-07-03", "2026-07-11"),
+    (5, "2026-07-05", "2026-07-12"),
+])
+def test_favorite_weekend_window_preserves_friday_on_utc_saturday(day, start, end, monkeypatch):
+    config = {
+        "favorites": [{"id": "42"}],
+        "favorite_weekend_alerts": {"enabled": True, "weeks": 1},
+    }
+    now = Mock(return_value=datetime(2026, 7, day, 1, tzinfo=timezone.utc))
+    monkeypatch.setattr(handler, "datetime", Mock(now=now))
+    generated = handler.build_favorite_weekend_search(config)
+    assert (generated["start_date"], generated["end_date"]) == (start, end)
+    now.assert_called_once_with(timezone.utc)
+    explicit = handler.build_favorite_weekend_search(config, date(2026, 7, 4))
+    assert (explicit["start_date"], explicit["end_date"]) == ("2026-07-04", "2026-07-11")
 
 
 @pytest.mark.parametrize("valid_favorite", [True, False])
