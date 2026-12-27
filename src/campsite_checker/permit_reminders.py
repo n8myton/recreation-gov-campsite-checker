@@ -16,6 +16,11 @@ INYO = "233262"
 DISPLAY_NAMES = {**PERMIT_NAMES, YOSEMITE: "Yosemite National Park Wilderness Permits", WHITNEY: "Mt. Whitney"}
 WEEKEND_DROPS = "permit_reminder_weekend_drops"
 TARGET_REMINDERS = "permit_target_reminders"
+REMINDER_TIME = (6, 55)
+WALK_UP_WINDOWS = {YOSEMITE: ("1-week release", 7), HOOVER: ("3-day release", 3)}
+DEFAULT_WALK_UP = ("2-week walk-up", 14)
+WHITNEY_RELEASE = (4, 22)
+QUOTA_SEASONS = {INYO: ((5, 1), (11, 1)), HOOVER: ((6, 15), (10, 15)), WHITNEY: ((5, 1), (11, 1))}
 
 
 def reminder_permit_id(value):
@@ -27,26 +32,44 @@ def upcoming_targets(config, today):
     return [target for target in config.get(TARGET_REMINDERS, []) if target["entry_date"] >= today.isoformat()]
 
 
-def _six_month_horizon(day):
-    year, month = divmod(day.month - 1 + 6, 12)
+def _shift_months(day, months):
+    year, month = divmod(day.month - 1 + months, 12)
     year, month = day.year + year, month + 1
     return date(year, month, min(day.day, monthrange(year, month)[1]))
 
 
+def has_upcoming_release(permit_id, entry, now):
+    season = QUOTA_SEASONS.get(permit_id)
+    if season and not season[0] <= (entry.month, entry.day) <= season[1]:
+        return False
+    if permit_id == WHITNEY:
+        release = date(entry.year, *WHITNEY_RELEASE)
+    elif permit_id == SEQUOIA_KINGS_CANYON:
+        release = _shift_months(entry, -6)
+        if _shift_months(release, 6) < entry:
+            release += timedelta(days=1)
+    else:
+        # When there are two windows, the walk-up window is always later.
+        _, days = WALK_UP_WINDOWS.get(permit_id, DEFAULT_WALK_UP)
+        release = entry - timedelta(days=days)
+    return release > now.date() or (release == now.date() and (now.hour, now.minute) < REMINDER_TIME)
+
+
 def _release_windows(permit_id, day, rolling):
     if permit_id == YOSEMITE:
-        return {"1-week release": (day + timedelta(days=7),)}
+        label, days = WALK_UP_WINDOWS[permit_id]
+        return {label: (day + timedelta(days=days),)}
     if permit_id == WHITNEY:
-        if (day.month, day.day) != (4, 22):
+        if (day.month, day.day) != WHITNEY_RELEASE:
             return {}
-        start, end = date(day.year, 5, 1), date(day.year, 11, 1)
+        start, end = (date(day.year, *boundary) for boundary in QUOTA_SEASONS[permit_id])
         return {"Post-lottery release": tuple(start + timedelta(days=i) for i in range((end - start).days + 1))}
     if permit_id == SEQUOIA_KINGS_CANYON:
         return {"6-month rolling": rolling}
 
-    label, days = ("3-day release", 3) if permit_id == HOOVER else ("2-week walk-up", 14)
+    label, days = WALK_UP_WINDOWS.get(permit_id, DEFAULT_WALK_UP)
     windows = {"6-month rolling": rolling, label: (day + timedelta(days=days),)}
-    season = {INYO: ((5, 1), (11, 1)), HOOVER: ((6, 15), (10, 15))}.get(permit_id)
+    season = QUOTA_SEASONS.get(permit_id)
     if season:
         start, end = season
         return {window: tuple(d for d in dates if start <= (d.month, d.day) <= end)
@@ -55,8 +78,8 @@ def _release_windows(permit_id, day, rolling):
 
 
 def matching_releases(config, day):
-    previous = _six_month_horizon(day - timedelta(days=1))
-    horizon = _six_month_horizon(day)
+    previous = _shift_months(day - timedelta(days=1), 6)
+    horizon = _shift_months(day, 6)
     rolling = tuple(previous + timedelta(days=i) for i in range(1, (horizon - previous).days + 1))
     releases = {}
 

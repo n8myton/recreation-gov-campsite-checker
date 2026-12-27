@@ -16,7 +16,7 @@ from html import escape
 import re
 
 import recgov
-from permit_reminders import TARGET_REMINDERS, send_reminders, upcoming_targets
+from permit_reminders import REMINDER_TIME, TARGET_REMINDERS, send_reminders, upcoming_targets
 
 LOG = logging.getLogger(__name__)
 
@@ -896,7 +896,7 @@ def handle_manual_check(event, context):
 
 def check_permit_release_reminders(bucket_name):
     now = recgov.now()
-    if (now.hour, now.minute) != (6, 55):
+    if (now.hour, now.minute) != REMINDER_TIME:
         return 0
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
 

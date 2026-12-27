@@ -16,7 +16,9 @@ from urllib.request import Request, urlopen
 
 import recgov
 from clients.recreation_client import RecreationClient, RecreationRequestError
-from permit_reminders import DISPLAY_NAMES, TARGET_REMINDERS, WEEKEND_DROPS, reminder_permit_id, upcoming_targets
+from permit_reminders import (
+    DISPLAY_NAMES, TARGET_REMINDERS, WEEKEND_DROPS, has_upcoming_release, reminder_permit_id, upcoming_targets,
+)
 from sierra_permits import fetch_permit_divisions, parse_permit_input, search_permits
 
 
@@ -386,7 +388,8 @@ def permit_reminder_state(config, today):
     }
 
 
-def change_permit_reminders(config, data, today):
+def change_permit_reminders(config, data, now):
+    today = now.date()
     action = data.get("action")
     state = permit_reminder_state(config, today)
     targets = state["targets"]
@@ -420,6 +423,8 @@ def change_permit_reminders(config, data, today):
         raise ValueError("Select a favorite or Sierra permit.")
     if entry <= today:
         raise ValueError("Choose a future entry date.")
+    if not has_upcoming_release(permit_id, entry, now):
+        raise ValueError("No upcoming release window for this permit and entry date. Choose another date.")
     if not existing:
         targets.append({"permit_id": permit_id, "permit_name": names[permit_id], "entry_date": entry_date})
     return updated
@@ -751,16 +756,16 @@ def handle_mini_app_request(event, bot_token, bucket_name, load_config_fn=None,
     if config is None:
         return json_response(500, {"error": "Couldn't load your searches."})
     if action == "permit_reminders":
-        today = recgov.today()
+        now = recgov.now()
         if method == "POST":
             try:
-                updated = change_permit_reminders(config, data, today)
+                updated = change_permit_reminders(config, data, now)
             except ValueError as error:
                 return json_response(400, {"error": str(error)})
             if updated != config and not save_config_fn(bucket_name, user_id, updated):
                 return json_response(500, {"error": "Couldn't save your permit reminders."})
             config = updated
-        return json_response(200, permit_reminder_state(config, today))
+        return json_response(200, permit_reminder_state(config, now.date()))
 
     searches = config.get("searches", [])
     alerts = {**CAMP_ALERT_DEFAULTS, **config.get("favorite_weekend_alerts", {})}

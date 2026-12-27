@@ -605,6 +605,36 @@ def test_permit_reminders_reject_invalid_updates(app, data):
     save.assert_not_called()
 
 
+@pytest.mark.parametrize(("today", "hour", "permit_id", "entry", "expected"), [
+    (date(2026, 1, 1), 12, "445859", "2026-01-04", 400),
+    (date(2026, 1, 1), 12, "445859", "2026-01-08", 400),
+    (date(2026, 1, 1), 6, "445859", "2026-01-08", 200),
+    (date(2026, 6, 25), 12, "233262", "2026-07-15", 200),
+    (date(2026, 6, 25), 12, "445856", "2026-06-27", 400),
+    (date(2026, 1, 1), 12, "233262", "2026-04-30", 400),
+    (date(2026, 2, 28), 12, "445857", "2026-08-31", 200),
+    (date(2026, 3, 1), 12, "445857", "2026-08-31", 400),
+    (date(2026, 4, 23), 12, "445860", "2026-07-15", 400),
+    (date(2026, 4, 21), 12, "445860", "2026-07-15", 200),
+])
+def test_target_date_requires_upcoming_release(app, monkeypatch, today, hour, permit_id, entry, expected):
+    request, _, save, _, storage = app
+    now = datetime(today.year, today.month, today.day, hour, tzinfo=mini_app.recgov.PACIFIC)
+    monkeypatch.setattr(mini_app.recgov, "now", lambda: now)
+
+    response = request("POST", "permit_reminders", {"action": "add", "permit_id": permit_id, "entry_date": entry})
+
+    assert response["statusCode"] == expected
+    if expected == 400:
+        assert json.loads(response["body"])["error"] == (
+            "No upcoming release window for this permit and entry date. Choose another date."
+        )
+        save.assert_not_called()
+    else:
+        assert storage["permit_target_reminders"][0]["entry_date"] == entry
+        save.assert_called_once()
+
+
 def test_searches_includes_archived_searches(app):
     request, _, _, _, storage = app
     archived = {"name": "Past trip", "enabled": False, "archived_at": "2025-05-10T00:00:00"}
