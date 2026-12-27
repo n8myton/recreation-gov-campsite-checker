@@ -89,13 +89,19 @@ def runtime(monkeypatch):
     return config, s3, park, send
 
 
-def assert_config_archived(config, s3):
+def assert_config_archived(config, s3, *, checked=False):
     s3.put_object.assert_called_once()
     write = s3.put_object.call_args.kwargs
     assert write["Bucket"] == "config-bucket"
     assert write["Key"] == "users/telegram_42.json"
     saved = json.loads(write["Body"])
     expired, *remaining = config["searches"]
+    if checked:
+        remaining = [dict(search, last_availability_state={
+            **search["last_availability_state"], "site_count": 0,
+            "last_checked": saved["searches"][index]["last_availability_state"]["last_checked"],
+        }) for index, search in enumerate(remaining)]
+        datetime.fromisoformat(remaining[0]["last_availability_state"]["last_checked"])
     assert saved["searches"] == remaining
     assert "_user_id" not in saved
     assert saved["version"] == config["version"]
@@ -123,7 +129,7 @@ def test_scheduled_handler_skips_expired_searches_and_notifies_after_saving(runt
     assert body["notifications_sent"] == 1
     assert body["results"][0]["search_name"] == "Upcoming trip"
     assert "error" not in body["results"][0]
-    assert_config_archived(config, s3)
+    assert_config_archived(config, s3, checked=True)
     park.assert_called_once()
     assert park.call_args.args[0] == "222222"
     send.assert_called_once()

@@ -108,8 +108,9 @@ def test_html_preflight_and_unknown_routes(app, monkeypatch):
     assert '<option value="campgrounds">' in html["body"]
     assert 'id="radar-horizon"' in html["body"]
     assert '<option value="24">6 months' in html["body"]
-    assert 'id="favorite-submit"' in html["body"]
-    assert 'id="favorite-done"' in html["body"]
+    assert 'id="camp-browse-results"' in html["body"]
+    assert 'id="favorite-add"' not in html["body"]
+    assert 'id="permit-next-month"' not in html["body"]
     assert "Fri–Sat alerts" in html["body"]
     for marker in ('class="bottom-nav"', 'data-filter="active"', 'data-filter="archived"',
                    'data-explore-kind="permit"', 'id="favorite-permit-alerts"',

@@ -498,7 +498,7 @@ def process_permit_search(search_config, *, favorite_weekends=False):
         **({'favorite_permit_dates': favorite_dates} if favorite_weekends else {}),
     }
 
-def notify_user(result, user_config, search_config):
+def notify_user(result, user_config, search_config, *, record_check_time=False):
     """Send notifications to a user via their preferred channels with state-based change detection"""
     notifications_sent = 0
     
@@ -516,7 +516,7 @@ def notify_user(result, user_config, search_config):
     
     should_notify, reason, new_state = should_notify_availability_change(result, last_state)
     
-    if not last_state or any(
+    if record_check_time or not last_state or any(
         new_state.get(key, default) != last_state.get(key, default)
         for key, default in (('has_sites', False), ('site_count', 0), ('has_mixed_site_plans', False),
                              ('favorite_weekends', []), ('favorite_permit_dates', []))
@@ -1059,7 +1059,7 @@ def campsite_checker_handler(event, context):
                     # Send notifications to this user
                     original_settings = search_availability_settings(search_config)
                     last_state = search_config.get('last_availability_state')
-                    notifications_sent += notify_user(result, user_config, search_config)
+                    notifications_sent += notify_user(result, user_config, search_config, record_check_time=True)
                     new_state = search_config.get('last_availability_state')
                     if last_state != new_state:
                         updated_states[search_config.get('name')] = (original_settings, new_state)

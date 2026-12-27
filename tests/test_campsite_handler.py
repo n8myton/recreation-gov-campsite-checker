@@ -52,6 +52,22 @@ def search(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("count,error", [(3, False), (0, False), (0, True)])
+def test_scheduled_search_check_time_updates_only_for_valid_results(monkeypatch, count, error):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    previous = {"has_sites": bool(count), "site_count": count, "last_checked": "2026-01-01T12:00:00"}
+    search = {"last_availability_state": previous}
+    result = {"has_availabilities": bool(count), "available_count": count}
+    if error:
+        result.update(error="Rate limited", transient=True)
+    assert handler.notify_user(result, {}, search, record_check_time=True) == 0
+    if error:
+        assert search["last_availability_state"] is previous
+    else:
+        assert search["last_availability_state"]["site_count"] == count
+        assert search["last_availability_state"]["last_checked"] != previous["last_checked"]
+
+
 def test_scheduled_mixed_only_alert_has_legs_without_counting_them_as_sites(
     search, monkeypatch
 ):

@@ -138,7 +138,11 @@ def main():
                 "weekends_only": not enabled,
                 "allow_mixed_sites": enabled,
             }, name)
-            config["searches"].append({**search, "enabled": enabled})
+            count = 3 if enabled else 0
+            checked = datetime.now(timezone.utc) - timedelta(minutes=12 if enabled else 36)
+            config["searches"].append({**search, "enabled": enabled, "last_availability_state": {
+                "has_sites": count > 0, "site_count": count, "last_checked": checked.isoformat(),
+            }})
         config["searches"].append(new_search({
             "search_type": "permit",
             "permit_id": "445856",
@@ -148,6 +152,10 @@ def main():
             "start_date": (today + timedelta(days=21)).isoformat(),
             "end_date": (today + timedelta(days=27)).isoformat(),
         }, "Incredible Hulk · Little Slide Canyon"))
+        config["searches"][-1]["last_availability_state"] = {
+            "has_sites": True, "site_count": 1,
+            "last_checked": (datetime.now(timezone.utc) - timedelta(minutes=7)).isoformat(),
+        }
         config["archived_searches"].append({
             **config["searches"][0],
             "name": "Upper Pines · Previous trip",
