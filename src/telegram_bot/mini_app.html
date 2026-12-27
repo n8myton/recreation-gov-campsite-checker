@@ -754,6 +754,7 @@
   let browsePark, browseLookupTimer, browseLookupVersion = 0, radarRequest;
   let settings, activityVersion = 0, permitBrowseSize = 2, permitRequest;
   let isAdmin = false, invitesEnabled = true, inviteBusy = false, adminBusy = false, adminSummary;
+  let adminRefreshPending = false;
   const alertSettings = {campground: {enabled: false, weeks: 12}, permit: {enabled: false, weeks: 12, group_size: 2}};
   let favoritePermits = [], exploreKind = 'campground', exploreRegion = '', explorePermits = [];
   let permitReminders, permitRemindersLoading = false;
@@ -968,6 +969,7 @@
       get('invite-link').value = invite.deep_link;
       get('invite-message').value = invite.onboarding_text;
       get('invite-result').hidden = false;
+      if (isAdmin) updateAdmin('admin');
     } catch (error) {
       notice('invite-error', error.message);
     } finally {
@@ -1029,7 +1031,11 @@
   }
 
   async function updateAdmin(action, data) {
-    if (!isAdmin || adminBusy) return;
+    if (!isAdmin) return;
+    if (adminBusy) {
+      if (action === 'admin') adminRefreshPending = true;
+      return;
+    }
     adminBusy = true;
     get('admin-retry').hidden = true;
     get('admin-status').textContent = action === 'admin' ? 'Loading Admin Center…' : 'Saving changes…';
@@ -1046,6 +1052,10 @@
       adminBusy = false;
       get('admin-status').textContent = '';
       renderAdmin();
+      if (adminRefreshPending) {
+        adminRefreshPending = false;
+        updateAdmin('admin');
+      }
     }
   }
 
