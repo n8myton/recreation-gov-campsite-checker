@@ -407,6 +407,8 @@ def change_permit_reminders(config, data, now):
                 if not isinstance(data[field], bool):
                     raise ValueError("Reminder switches must be on or off.")
                 updated[key] = data[field]
+        if data.get("weekend_drops") is True:
+            updated["permit_release_reminders"] = True
         return updated
     if action not in ("add", "remove"):
         raise ValueError("Choose settings, add, or remove.")

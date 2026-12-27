@@ -599,7 +599,7 @@
         <h3 id="permit-reminders-title">Permit reminders</h3>
         <p class="muted">Get a Telegram message at 6:55 a.m. Pacific before booking opens.</p>
         <label class="option">Release reminders <input id="permit-reminders-enabled" type="checkbox" role="switch" disabled></label>
-        <label class="option"><span>Weekend drops<span class="muted">For Friday and Saturday entry dates on favorite permits, when Release reminders is on.</span></span>
+        <label class="option"><span>Weekend drops<span class="muted">For Friday and Saturday entry dates on favorite permits. Turning this on also enables Release reminders.</span></span>
           <input id="permit-reminders-weekends" type="checkbox" role="switch" disabled></label>
         <h4>Target dates</h4>
         <p class="muted">Pick an entry date to get a reminder for each upcoming release window.</p>
@@ -1902,7 +1902,7 @@
   function renderPermitReminders() {
     const {enabled, weekend_drops, targets, permits, min_entry_date} = permitReminders;
     get('permit-reminders-enabled').checked = enabled;
-    get('permit-reminders-weekends').checked = weekend_drops;
+    get('permit-reminders-weekends').checked = enabled && weekend_drops;
     get('permit-reminder-date').min = min_entry_date;
     const picker = get('permit-reminder-permit');
     const selected = picker.value;
